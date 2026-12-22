@@ -41,23 +41,23 @@
 # before nixup changed it.
 #
 # With packagesFile (a JSON list of package names, like "htop" or "python3Packages.requests"), each package as the
-# phone would get it: from nixpkgsPath for aarch64-linux, with no nixpkgs config of this computer's. A line each:
+# phone would get it: from nixpkgsPath for the device's system, with no nixpkgs config of this computer's. A line each:
 #   nixpkgs <version>              which nixpkgs this was
-#   package <name> ok <path>       there, for aarch64-linux: its store path (its first output), for nixup to look up
+#   package <name> ok <path>       there for this system: its store path (its first output), for nixup to look up
 #                                  in cache.nixos.org, since the phone builds no package itself
 #   package <name> missing <names> nixpkgs has none by that name; up to three names like it
 #   package <name> notPackage <type>
 #                                  it is something else: a set of packages (python3Packages), a function, ...
 #   package <name> platform <systems>
-#                                  not for aarch64-linux: the systems it is for (Linux ones first, four at most)
-#   package <name> broken          marked broken, for aarch64-linux
+#                                  other systems it supports (Linux ones first, four at most)
+#   package <name> broken          marked broken for this system
 #   package <name> unfree          an unfree licence: cache.nixos.org never has those
 #   package <name> insecure <why>  known to be insecure: its first known vulnerability
-#   package <name> hydra           nixpkgs' cache does not build it for aarch64-linux (meta.hydraPlatforms)
-#   package <name> error           nixpkgs stops on it (removed, renamed, only for x86, ...): Nix's error says why
+#   package <name> hydra           nixpkgs' cache skips it on this system (meta.hydraPlatforms)
+#   package <name> error           nixpkgs stops on it (removed, renamed, ...): Nix's error says why
 { file ? "", pathsFile ? "", check ? false, nixupDir ? "", withPkgs ? false, missingOk ? false
 , look ? false, info ? false, flakeRef ? "", configName ? "", relFile ? ""
-, packagesFile ? "", nixpkgsPath ? "", lib ? import <nixpkgs/lib> }:
+, packagesFile ? "", nixpkgsPath ? "", system ? "aarch64-linux", lib ? import <nixpkgs/lib> }:
 let
   inherit (lib) concatMapStringsSep concatStringsSep imap0 length take last range;
   wanted = lib.importJSON pathsFile;
@@ -240,11 +240,10 @@ let
     concatStringsSep "\n" ([ (tab [ "looked" "yes" ]) ]
       ++ lib.optional (flakeRef != "" && nixupOfFlake != "") (tab [ "nixup" nixupOfFlake ])
       ++ lib.concatLists (imap0 facts wanted)) + "\n";
-  # Each package as the phone gets it: built for aarch64-linux, and by nixpkgs' cache (it builds none itself). Every
-  # look at a package is tried, since nixpkgs throws on some for this system (an x86 one's dependencies).
+  # Each package as the phone gets it. Some packages throw when evaluated for an unsupported system.
   packageChecks =
     let
-      pkgs = import nixpkgsPath { system = "aarch64-linux"; config = { }; overlays = [ ]; };
+      pkgs = import nixpkgsPath { inherit system; config = { }; overlays = [ ]; };
       platform = pkgs.stdenv.hostPlatform;
       yes = x: try x == true;
       # Names like a missing one: its first letter, one letter apart first, then two.
@@ -279,7 +278,7 @@ let
         else if yes (meta.broken or false) then says "broken" [ ]
         else if yes (lib.any (l: !(l.free or true)) (lib.toList (meta.license or [ ]))) then says "unfree" [ ]
         else if builtins.isList vulnerabilities && vulnerabilities != [ ] then says "insecure" [ (oneLine (toString (builtins.head vulnerabilities))) ]
-        else if builtins.isList hydra && lib.all builtins.isString hydra && !(lib.elem "aarch64-linux" hydra) then says "hydra" [ ]
+        else if builtins.isList hydra && lib.all builtins.isString hydra && !(lib.elem system hydra) then says "hydra" [ ]
         else if out.success then says "ok" [ out.value ]
         else says "error" [ ];
     in

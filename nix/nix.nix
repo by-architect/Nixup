@@ -345,7 +345,7 @@ in
               example = "ssh-ng";
               description = "How Nix talks to it, as on NixOS.";
             };
-            system = mkOption { type = types.nullOr types.str; default = null; example = "aarch64-linux"; description = "The system it builds for, as on NixOS (the phone's packages are aarch64-linux)."; };
+            system = mkOption { type = types.nullOr types.str; default = null; example = "aarch64-linux"; description = "The system it builds for, as on NixOS. The device's packages use nixpkgs.hostPlatform."; };
             systems = mkOption { type = types.listOf types.str; default = [ ]; example = [ "aarch64-linux" ]; description = "The systems it builds for, as on NixOS."; };
             sshUser = mkOption { type = types.nullOr types.str; default = null; example = "builder"; description = "The user to log in as, as on NixOS (one of its nix.settings.trusted-users)."; };
             sshKey = mkOption {

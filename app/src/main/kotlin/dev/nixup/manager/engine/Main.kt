@@ -21,9 +21,10 @@ import kotlin.system.exitProcess
  *                                 services match the profile (with --dry-run: only plans and checks; with --force, the
  *                                 releases are asked for again even when new enough; --secrets: the folder of the
  *                                 secrets a PC sent with it, nixup-rebuild's)
- *   paths <profile> [--derivations | --kept]
+ *   paths <profile> [--system=<system>] [--derivations | --kept]
  *                                 prints the store paths the profile needs (its android.storePaths), one a line, for
- *                                 the module to fetch from cache.nixos.org before applying it; with --derivations, how
+ *                                 the module to fetch before applying it. --system checks the target first.
+ *                                 With --derivations, how
  *                                 each comes (android.derivations: a derivation's outputs, which the small files the
  *                                 config makes are built from on the phone, or a path the config added); with --kept,
  *                                 the paths the phone keeps but fetches from nowhere (android.nix.kept: the flakes of
@@ -157,10 +158,20 @@ object Main {
                 )
                 "paths" -> JSONObject(File(files.firstOrNull() ?: usage()).readText()).getJSONObject("android")
                     .let { android ->
+                        val paths = android.optJSONArray("storePaths")
+                        val derivations = android.optJSONArray("derivations")
+                        // Profiles from older flakes and PC tools always used ARM. An empty profile is portable.
+                        option(args, "system")?.let { system ->
+                            val target = android.optString("hostPlatform", "aarch64-linux")
+                            val hasPackages = (paths?.length() ?: 0) > 0 || (derivations?.length() ?: 0) > 0
+                            if (hasPackages && target != system) {
+                                throw Stop("These packages are for $target, but this device needs $system. Update Nixup in the flake or on the computer and rebuild.")
+                            }
+                        }
                         when {
                             "--kept" in args -> android.optJSONObject("nix")?.optJSONArray("kept")
-                            "--derivations" in args -> android.optJSONArray("derivations")
-                            else -> android.optJSONArray("storePaths")
+                            "--derivations" in args -> derivations
+                            else -> paths
                         }
                     }
                     ?.let { paths -> (0 until paths.length()).forEach { println(paths.getString(it)) } }.let { 0 }

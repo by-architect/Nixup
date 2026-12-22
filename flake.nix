@@ -1,7 +1,7 @@
 {
   description = "Nixup: an Android phone configured like NixOS, from a configuration.nix";
 
-  # nixpkgs: the phone's Nix packages (pkgs, for aarch64-linux, fetched from cache.nixos.org) and
+  # nixpkgs: the phone's Nix packages (pkgs, for its processor, fetched from cache.nixos.org) and
   # its lib. A config's flake can give its own: inputs.nixup.inputs.nixpkgs.follows = "nixpkgs";
   inputs.nixpkgs.url = "github:nixos/nixpkgs/nixos-unstable";
 

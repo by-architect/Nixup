@@ -648,7 +648,8 @@
 
   nixpkgs.config = { };                           # nixpkgs settings, like { allowUnfree = true; }
   nixpkgs.overlays = [ ];                         # changed packages (only what cache.nixos.org has)
-  nixpkgs.hostPlatform = "aarch64-linux";         # the phone's processor: 64-bit ARM
+  # Nixup detects the device. To select a system for offline evaluation, set "aarch64-linux" or "x86_64-linux".
+  # nixpkgs.hostPlatform = "x86_64-linux";
 
   system.activationScripts = { };                 # scripts at each build: not on the phone yet
 }

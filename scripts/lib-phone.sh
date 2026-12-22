@@ -4,7 +4,7 @@
 #   phone_pick <target>       target: adb (the phones adb sees are listed and one is asked for; with none, one is
 #                             connected over the network), adb:<serial> (a host:port adb has not got is connected),
 #                             or [user@]host for ssh. Sets PHONE_SERIAL (adb) or PHONE_HOST (ssh), PHONE_BY (adb or
-#                             ssh) and PHONE_LABEL (the phone's model and serial, for messages)
+#                             ssh), PHONE_LABEL (the phone's model and serial) and NIXUP_SYSTEM for Nix
 #   phone_run <command>       a command on the phone, as adb's shell user or the ssh user; what it says comes here
 #   phone_root <command>      the same, as root (su -c)
 #   phone_root_out <command>  as root, its output as it is (for files: tar)
@@ -12,6 +12,15 @@
 # Asked on the terminal (/dev/tty); with none, the only phone adb sees is taken, and several stop it.
 
 phone_state="${XDG_CONFIG_HOME:-$HOME/.config}/nixup"
+
+# Use the primary Android ABI, as Magisk does. A device may also run translated apps.
+phone_system() {
+  local abi system
+  while read -r _ abi system; do
+    if [[ $1 == "$abi" ]]; then printf '%s\n' "$system"; return 0; fi
+  done < "${BASH_SOURCE[0]%/*}/../module/architectures"
+  return 1
+}
 
 # A word for the phone's shell, quoted.
 phone_quote() { local s=${1//\'/\'\\\'\'}; printf "'%s'" "$s"; }
@@ -49,7 +58,7 @@ phone_connect() {
 }
 
 phone_pick() {
-  local target=$1 s id model how reply last n i waiting
+  local target=$1 s id model how reply last n i waiting abi
   local -a seen=() serials=() labels=()
   local -A by_id=()
   PHONE_SERIAL="" PHONE_HOST="" PHONE_BY=adb PHONE_LABEL=""
@@ -109,6 +118,9 @@ phone_pick() {
   else
     PHONE_LABEL="the phone ($PHONE_HOST, over ssh)"
   fi
+  abi="$(phone_run 'getprop ro.product.cpu.abi' | tr -d '\r')" || die "could not read the processor of $PHONE_LABEL"
+  NIXUP_SYSTEM="$(phone_system "$abi")" || die "Nixup needs 64-bit ARM or x86_64 Android (this device reports ${abi:-no ABI})"
+  export NIXUP_SYSTEM
 }
 
 phone_run() {

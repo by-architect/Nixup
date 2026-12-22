@@ -822,7 +822,8 @@
 
   nixpkgs.config = { };                           # nixpkgs settings, like { allowUnfree = true; }
   nixpkgs.overlays = [ ];                         # changed packages (only what cache.nixos.org has)
-  nixpkgs.hostPlatform = "aarch64-linux";         # the phone's processor: 64-bit ARM
+  # Nixup detects the device. To select a system for offline evaluation, set "aarch64-linux" or "x86_64-linux".
+  # nixpkgs.hostPlatform = "x86_64-linux";
 
   system.autoUpgrade.enable = false;              # true: builds again by itself at dates ("04:40"), on Wi-Fi, as NixOS's
   nix.distributedBuilds = false;                  # true: nix.buildMachines build what cache.nixos.org has not got, over ssh

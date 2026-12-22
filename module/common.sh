@@ -377,7 +377,7 @@ nix_view() {
 # send it back.
 fetch_packages() {
   # (The engine's answer first, then its paths: through a pipe, an engine that failed looked like nothing to fetch.)
-  engine paths "$1" > "$RUN_TMP/paths" && engine paths "$1" --derivations > "$RUN_TMP/derivations" \
+  engine paths "$1" --system="$(cat "$MODDIR/nix-system")" > "$RUN_TMP/paths" && engine paths "$1" --derivations > "$RUN_TMP/derivations" \
     || { grep -hv '^/nix/store/' "$RUN_TMP/paths" "$RUN_TMP/derivations" >&2 2> /dev/null; return 1; }
   paths=$(grep '^/nix/store/' "$RUN_TMP/paths")
   drvs=$(grep '^/nix/store/' "$RUN_TMP/derivations")

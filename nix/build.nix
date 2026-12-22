@@ -173,6 +173,8 @@ in
       # The module refuses a profile whose schemaVersion it does not know.
       schemaVersion = 1;
       android = {
+        # The module also checks the packages of profiles sent by a PC or built with an older flake.
+        inherit (config.nixpkgs) hostPlatform;
         inherit (settings.display) darkMode;
         inherit repos;
         # An F-Droid app (or one from Google Play) as its package name; an app from its own releases

@@ -4,6 +4,12 @@ What changed in each release of Nixup. The newest comes first. While a release i
 changes are under "Unreleased": the release build (scripts/build-magisk-release.sh) names that
 section after the version, and its text is what the Magisk app shows as the update's changelog.
 
+## Unreleased
+
+- Added experimental support for rooted x86_64 Android ([#9](https://github.com/by-architect/Nixup/issues/9)).
+  One module zip covers both 64-bit ARM and x86_64. The installer selects Nix for the device, and the terminal,
+  services and computer tools use the device's processor. Testing on x86_64 Android is still pending.
+
 ## 0.1.16 (2026-11-20)
 
 - `nixup`: set up and manage a phone from a computer, step by step, in one menu (arrow keys and Enter):

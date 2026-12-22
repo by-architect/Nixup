@@ -195,7 +195,8 @@ let
     "# Apply it: nixup-rebuild switch --file configuration.nix (on a PC), or pick it in the app's Config and Build."
   ] ++ optionals (source != "") [ "#" "# The phone's Nixup builds ${source} now (the app's Config): that config may say more than this one." ];
 in
-concatStringsSep "\n" header + "\n{ config, lib, pkgs, ... }:\n{"
+concatStringsSep "\n" header + "\n{ config, lib, pkgs, ... }:\n{\n"
++ "  nixpkgs.hostPlatform = ${str nixup.config.nixpkgs.hostPlatform};\n"
 + section "Apps installed on the phone, by where they come from" appsText
 + section "Apps that came with the phone: not installed for you (removed, or never installed for you, like another\n  # region's: debloat keeps them off either way), and disabled" systemAppsText
 + section "Apps' own settings" appSettingsText

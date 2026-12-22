@@ -270,6 +270,9 @@ esac
 
 # Nix keeps its caches and settings in the module's data.
 nix_env
+# Both configuration.nix and impure flake evaluations use the target selected at install.
+NIXUP_SYSTEM=$(cat "$MODDIR/nix-system") || fail "Missing Nix system. Reinstall the Nixup module."
+export NIXUP_SYSTEM
 
 # configuration.nix alone: Nix evaluates it with nixpkgs' lib, packed in the module, and
 # for a config that uses Nix packages, with the phone's copy of nixpkgs (NIXPKGS); one that

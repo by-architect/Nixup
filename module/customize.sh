@@ -3,9 +3,11 @@
 # (which manages nothing). The config is the user's, wherever they keep it: the app's
 # Config picks it, and Nixup makes no folder for it.
 [ "$API" -ge 30 ] || abort "! Needs Android 11 or newer (this phone has API $API)."
-[ "$ARCH" = arm64 ] || abort "! Needs a 64-bit ARM phone (this one is $ARCH): Nix is built for it."
 # What it makes is root's to write (Magisk's own umask is 0; see common.sh).
 umask 022
+
+# Select the device's Nix before changing an existing installation or its data.
+. "$MODPATH/install-nix.sh"
 
 # Nixup was called Seraph, and Andronix before that. An install of either is taken over,
 # so what it kept goes on: the values to give back (original/), the apps it installed,
@@ -40,7 +42,6 @@ pm uninstall dev.seraph.manager < /dev/null > /dev/null 2>&1 \
   && ui_print "- Removed the Seraph app: allow the Nixup app root when it asks"
 pm uninstall dev.andronix.manager < /dev/null > /dev/null 2>&1 && ui_print "- Removed the Andronix app"
 
-set_perm "$MODPATH/bin/nix" 0 0 0755
 # What tells the app about events, for the services too ($NIXUP_NOTIFY).
 set_perm "$MODPATH/notify.sh" 0 0 0755
 # nixup-shell, nixup-rebuild, nixup-backup, nixup-version (and nixos-version, its NixOS name), in /system/bin once

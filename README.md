@@ -187,9 +187,15 @@ More, with every option: [the documentation](https://by-architect.github.io/Nixu
 ## Requirements
 
 - A rooted phone: Magisk (tested), KernelSU or APatch.
-- Android 11 or newer, 64-bit ARM (arm64).
+- Android 11 or newer on 64-bit ARM (arm64) or x86_64. **x86_64 support is experimental** and has yet to be
+  tested on a device or in Waydroid.
 - To set it up from a computer, as below: Linux or macOS with [Nix](https://nixos.org/download) (flakes on) and
   adb (`nix shell nixpkgs#android-tools` has it).
+
+The same module zip includes Nix for both processors. The installer selects the device's version.
+On the device and through `nixup-rebuild`, Nixup detects which packages to use. If you move a config between
+processors, remove its `nixpkgs.hostPlatform` setting to use automatic detection. For offline evaluation,
+set `nixpkgs.hostPlatform = "x86_64-linux";` for x86_64. The offline default is `aarch64-linux`.
 
 ## Installation And Setup
 
@@ -230,7 +236,7 @@ nix run github:by-architect/Nixup#nixup
 - **Make a config from a phone**: pick a phone adb sees (over USB, or the network); nixup reads its apps and
   settings, then asks about what a phone cannot tell: app updates (enable, disable or skip, for each source too),
   updates on mobile data, a daily rebuild, adb over the network, this computer's adb and SSH keys, SSH, Tailscale,
-  ntfy, CalDAV, Syncthing, backups, Nix packages (each looked up first: built for 64-bit ARM, and in cache.nixos.org),
+  ntfy, CalDAV, Syncthing, backups, Nix packages (checked for the device's processor and availability in cache.nixos.org),
   a Google Play sign-in for the account's token (it says whether the phone has an account signed in, which its Google
   Play apps need otherwise), and a flake.nix too. A phone that runs a config of Nixup's already is told about: one
   made from the phone has its apps and settings, not that config's services and secrets.

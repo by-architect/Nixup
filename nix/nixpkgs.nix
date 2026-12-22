@@ -1,5 +1,5 @@
 # Nix packages, as NixOS's nixpkgs module gives them: pkgs is nixpkgs for the phone's processor
-# (aarch64-linux), with nixpkgs.config and nixpkgs.overlays, as on NixOS. The repositories' apps
+# with nixpkgs.config and nixpkgs.overlays, as on NixOS. The repositories' apps
 # (pkgs.fdroid, pkgs.<repo>) are added on top. The phone fetches the packages a config uses from
 # cache.nixos.org (nothing is built on it) and runs them where /nix exists: in its services' view
 # (nix/units.nix).
@@ -11,6 +11,9 @@
 let
   inherit (lib) mkOption types;
   cfg = config.nixpkgs;
+  # The installer and the PC tools supply the device's system for impure evaluations.
+  # Without a device, keep the original ARM default even on an x86_64 computer.
+  deviceSystem = builtins.getEnv "NIXUP_SYSTEM";
 
   # The repositories' apps over nixpkgs; a repository named like a package of nixpkgs would hide
   # it, which is an error when either is used.
@@ -47,9 +50,9 @@ in
     };
 
     hostPlatform = mkOption {
-      type = types.str;
-      default = "aarch64-linux";
-      description = "The phone's processor, as NixOS's nixpkgs.hostPlatform: Nixup runs on aarch64-linux.";
+      type = types.enum [ "aarch64-linux" "x86_64-linux" ];
+      default = if deviceSystem == "" then "aarch64-linux" else deviceSystem;
+      description = "The Nix system for the Android device. Builds detect it on the device or through nixup-rebuild. Offline evaluations default to aarch64-linux.";
     };
   };
 
@@ -70,8 +73,8 @@ in
 
     assertions = [
       {
-        assertion = cfg.hostPlatform == "aarch64-linux";
-        message = "nixpkgs.hostPlatform: Nixup runs on 64-bit ARM phones (aarch64-linux), not ${cfg.hostPlatform}.";
+        assertion = cfg.hostPlatform == deviceSystem || deviceSystem == "";
+        message = "nixpkgs.hostPlatform is ${cfg.hostPlatform}, but this device needs ${deviceSystem}. Remove the setting to detect the device automatically.";
       }
     ];
   };

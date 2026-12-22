@@ -1171,9 +1171,8 @@ class Units(private val data: File) {
                     "DirectoryNotEmpty" -> "[ -d $path ] && [ -n \"${'$'}(/system/bin/ls -A $path)\" ]"
                     "FileNotEmpty" -> "[ -s $path ]"
                     "FileIsExecutable" -> "[ -f $path ] && [ -x $path ]"
-                    // A phone runs on no machine of another's, on arm64.
                     "Virtualization" -> if (value in listOf("no", "false", "0")) "true" else "false"
-                    "Architecture" -> if (value == "arm64") "true" else "false"
+                    "Architecture" -> if (value == Device.systemdArchitecture) "true" else "false"
                     "KernelCommandLine" -> "/system/bin/grep -qw -- $path /proc/cmdline"
                     else -> "true"
                 }
@@ -1534,7 +1533,7 @@ class Units(private val data: File) {
             'h' -> if (user != null) "${'$'}{HOME}" else File(data, "home").path
             'U' -> if (user != null) "${'$'}{nixup_uid}" else "0"
             'G' -> if (user != null) "${'$'}{nixup_gid}" else "0"
-            'a' -> "arm64"
+            'a' -> Device.systemdArchitecture
             'v' -> System.getProperty("os.version").orEmpty()
             else -> throw IllegalArgumentException("its command has %$letter, a systemd specifier not on the phone (%n, %N, %p, %i, %I, %t, %S, %C, %L, %E, %T, %d, %u, %g, %h, %U, %G, %a, %v and %% are)")
         }

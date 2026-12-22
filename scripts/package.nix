@@ -12,7 +12,7 @@ stdenvNoCC.mkDerivation {
     root = ../.;
     fileset = lib.fileset.unions [
       ./nixup-rebuild ./nixup-config ./nixup-config.nix ./lib-phone.sh ./nixup-play-login ./play-login-window.py
-      ./nixup ./nixup.nix ../nix
+      ./nixup ./nixup.nix ../nix ../module/architectures
     ];
   };
 
@@ -21,7 +21,7 @@ stdenvNoCC.mkDerivation {
   installPhase = ''
     runHook preInstall
     mkdir -p $out/share/nixup $out/bin
-    cp -r scripts nix $out/share/nixup/
+    cp -r scripts nix module $out/share/nixup/
     # adb and ssh reach the phone; nix is the system's own (its daemon's version).
     makeWrapper $out/share/nixup/scripts/nixup-rebuild $out/bin/nixup-rebuild \
       --prefix PATH : ${lib.makeBinPath [ android-tools openssh gnutar gzip ]}

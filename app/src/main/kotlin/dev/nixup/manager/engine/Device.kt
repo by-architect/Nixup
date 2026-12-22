@@ -32,6 +32,13 @@ object Device {
     val sdk = Build.VERSION.SDK_INT
     val abis: List<String> = Build.SUPPORTED_ABIS.toList()
 
+    /** systemd's name for the primary ABI. Android can also list apps' translated ABIs. */
+    val systemdArchitecture = when (val abi = abis.first()) {
+        "arm64-v8a" -> "arm64"
+        "x86_64" -> "x86-64"
+        else -> abi
+    }
+
     /** The apps that can take over the updates of an app from F-Droid, and of one from its releases (Obtainium, as on GitHub and on F-Droid). */
     val FDROID = listOf("org.fdroid.fdroid", "org.fdroid.basic")
     val OBTAINIUM = listOf("dev.imranr.obtainium", "dev.imranr.obtainium.fdroid")

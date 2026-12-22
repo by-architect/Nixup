@@ -271,9 +271,10 @@ eds() {
 # --- What the menu's steps share (each runs on its own, so it goes through a file): the phone and the config folder.
 WORK="$(mktemp -d)"
 PHONE_SERIAL="" PHONE_MODEL="" PHONE_ANDROID="" PHONE_NAME="" PHONE_APP="" PHONE_ROOT="" PHONE_MODULE=""
+export NIXUP_SYSTEM=""
 PHONE_PENDING="" PHONE_SOURCE="" PHONE_GEN="" PHONE_GEN_FROM="" PHONE_GEN_ON="" PHONE_REMOTE="" PHONE_PLAY="" CONFIG_PATH=""
 state_vars=(PHONE_SERIAL PHONE_MODEL PHONE_ANDROID PHONE_NAME PHONE_APP PHONE_ROOT PHONE_MODULE PHONE_PENDING PHONE_SOURCE
-  PHONE_GEN PHONE_GEN_FROM PHONE_GEN_ON PHONE_REMOTE PHONE_PLAY CONFIG_PATH)
+  PHONE_GEN PHONE_GEN_FROM PHONE_GEN_ON PHONE_REMOTE PHONE_PLAY CONFIG_PATH NIXUP_SYSTEM)
 save_state() {
   local v
   for v in "${state_vars[@]}"; do printf '%s=%s\n' "$v" "${!v//$'\n'/ }"; done > "$WORK/state"
@@ -368,10 +369,16 @@ adb_sees() { adb devices 2> /dev/null | awk 'NR > 1 && $2 == "device" { print $1
 # phone did; PHONE_PLAY: the Google account signed in for Nixup's Google Play apps, its address alone).
 phone_facts() {
   local out k v
-  out="$(adb -s "$PHONE_SERIAL" shell -T 'echo "model=$(getprop ro.product.model)"; echo "android=$(getprop ro.build.version.release)"; echo "name=$(settings get global device_name)"; echo "app=$(dumpsys package dev.nixup.manager 2> /dev/null | sed -n "s/^ *versionName=//p" | head -n 1)"' < /dev/null 2> /dev/null | tr -d '\r' || true)"
-  PHONE_MODEL="" PHONE_ANDROID="" PHONE_NAME="" PHONE_APP=""
+  out="$(adb -s "$PHONE_SERIAL" shell -T 'echo "model=$(getprop ro.product.model)"; echo "abi=$(getprop ro.product.cpu.abi)"; echo "android=$(getprop ro.build.version.release)"; echo "name=$(settings get global device_name)"; echo "app=$(dumpsys package dev.nixup.manager 2> /dev/null | sed -n "s/^ *versionName=//p" | head -n 1)"' < /dev/null 2> /dev/null | tr -d '\r' || true)"
+  PHONE_MODEL="" PHONE_ANDROID="" PHONE_NAME="" PHONE_APP="" NIXUP_SYSTEM=""
   while IFS='=' read -r k v; do
-    case $k in model) PHONE_MODEL=$v ;; android) PHONE_ANDROID=$v ;; name) PHONE_NAME=$v ;; app) PHONE_APP=$v ;; esac
+    case $k in
+      model) PHONE_MODEL=$v ;;
+      abi) NIXUP_SYSTEM="$(phone_system "$v")" || die "Nixup needs 64-bit ARM or x86_64 Android (this device reports $v)" ;;
+      android) PHONE_ANDROID=$v ;;
+      name) PHONE_NAME=$v ;;
+      app) PHONE_APP=$v ;;
+    esac
   done <<< "$out"
   [[ $PHONE_NAME != null ]] || PHONE_NAME=""
   say "  ${c_d}Asking ${PHONE_MODEL:-the phone} for root (if Magisk asks on its screen, allow Shell)…${c_r}"
@@ -1377,7 +1384,7 @@ QPATHS=(
   "android playstore tokenFile" "nix distributedBuilds" "nix settings substituters" "nixpkgs config allowUnfree"
   "android autoUpgrade onlyOnUnmetered" "android autoUpgrade onlyWhileCharging" "android strict keep"
   "services ntfy unifiedPush enable" "services caldav accounts main" "android backup passwordFile"
-  "android backup apps" "android backup defaults autoRestore" "system autoUpgrade flake"
+  "android backup apps" "android backup defaults autoRestore" "system autoUpgrade flake" "nixpkgs hostPlatform"
 )
 # look_options <file>: the questions' options in the file (places: the paths above, and each source's updates), and
 # as the config gives them (look_effective).
@@ -1612,7 +1619,7 @@ source_name() {
   esac
 }
 
-# --- Nix packages, looked up as the phone gets them: nixpkgs' build for 64-bit ARM (aarch64-linux), from cache.nixos.org
+# --- Nix packages, looked up as the phone gets them: nixpkgs' build for its system, from cache.nixos.org
 # (or the config's other caches, nix.settings.substituters), since it builds no package itself; only build machines do
 # (nix.buildMachines, with nix.distributedBuilds).
 
@@ -1636,7 +1643,7 @@ nix_lookup() {
 
 # Each package looked up once (PKG_SAID: "ok", "warn:<why it goes all the same>", or why it cannot go on the phone).
 declare -A PKG_SAID=()
-# check_packages <name>...: each one in nixpkgs for 64-bit ARM, and in the caches, with a line for each: ✔, or ✘ and
+# check_packages <name>...: each one in nixpkgs for the device and in the caches, with a line for each: ✔, or ✘ and
 # why. PKGS_OK: those that can go on the phone. Status 1: one cannot; 2: they could not be looked up (Nix says why).
 check_packages() {
   local name what kind rest out version="" builders=0 unfree_ok=0 failed=0 offline=0 i
@@ -1660,14 +1667,14 @@ check_packages() {
   i=${QIDX["nixpkgs config allowUnfree"]:-}
   [[ -z $i || ${VTEXT[i]} != true ]] || unfree_ok=1
   if ((${#todo[@]})); then
-    say "    ${c_d}Looking them up in nixpkgs, built for 64-bit ARM (the phone's), and in cache.nixos.org…${c_r}"
+    say "    ${c_d}Checking nixpkgs and cache.nixos.org for $package_system…${c_r}"
     nixpkgs_path || { bad "There is no nixpkgs here to look them up in (NIX_PATH, or the flake registry's nixpkgs)."; return 2; }
     out="["
     for name in "${todo[@]}"; do out+="$(nix_str "$name"),"; done
     printf '%s' "${out%,}]" > "$WORK/packages.json"
-    out="$(NIXUP_HELPER="$here/nixup.nix" NIXUP_PACKAGES="$WORK/packages.json" NIXUP_NIXPKGS="$NIXPKGS_PATH" \
+    out="$(NIXUP_HELPER="$here/nixup.nix" NIXUP_PACKAGES="$WORK/packages.json" NIXUP_NIXPKGS="$NIXPKGS_PATH" NIXUP_SYSTEM="$package_system" \
       nix_lookup --raw --impure -I nixpkgs="$NIXPKGS_PATH" --expr \
-      'import (builtins.getEnv "NIXUP_HELPER") { packagesFile = builtins.getEnv "NIXUP_PACKAGES"; nixpkgsPath = builtins.getEnv "NIXUP_NIXPKGS"; }' \
+      'import (builtins.getEnv "NIXUP_HELPER") { packagesFile = builtins.getEnv "NIXUP_PACKAGES"; nixpkgsPath = builtins.getEnv "NIXUP_NIXPKGS"; system = builtins.getEnv "NIXUP_SYSTEM"; }' \
       2> "$WORK/packages.err")" || {
       bad "Nix could not look them up:"
       sed -n '/error:/,$p' "$WORK/packages.err" | grep -v '^ *… while' | head -n 8 | indent
@@ -1685,7 +1692,7 @@ check_packages() {
     unset 'seen[$name]'
     case ${PKG_SAID[$name]} in
       ok)
-        say "    ${c_ok}${s_ok}${c_r} ${c_b}${name}${c_r}  ${c_d}built for 64-bit ARM, in cache.nixos.org${c_r}"
+        say "    ${c_ok}${s_ok}${c_r} ${c_b}${name}${c_r}  ${c_d}built for $package_system, in cache.nixos.org${c_r}"
         PKGS_OK+=("$name") ;;
       warn:*)
         say "    ${c_warn}${s_warn}${c_r} ${c_b}${name}${c_r}"
@@ -1721,9 +1728,9 @@ package_said() {
         esac
       done
       if [[ $found == yes ]]; then SAID=ok
-      elif [[ $found == unknown ]]; then SAID="warn:built for 64-bit ARM; whether cache.nixos.org has it was not found out (it did not answer): a dry run tells"
-      elif ((builders)); then SAID="warn:no cache has it for 64-bit ARM (at $at): your build machines build it (nix.buildMachines)"
-      else SAID="no cache has it built for 64-bit ARM (at $at), and the phone builds no package itself: nix.buildMachines can (with nix.distributedBuilds)"
+      elif [[ $found == unknown ]]; then SAID="warn:built for $package_system. The cache did not answer. Try a dry run."
+      elif ((builders)); then SAID="warn:no cache has it for $package_system (at $at). Your build machines build it (nix.buildMachines)."
+      else SAID="no cache has it for $package_system (at $at). This package needs nix.buildMachines and nix.distributedBuilds."
       fi ;;
     missing)
       if [[ -n $rest ]]; then
@@ -1742,8 +1749,8 @@ package_said() {
     platform)
       rest=${rest// /, }
       [[ $rest != *,* ]] || rest="${rest%, *} and ${rest##*, }"
-      SAID="not for 64-bit ARM phones: nixpkgs has it for ${rest:-other systems} only" ;;
-    broken) SAID="marked broken in nixpkgs for 64-bit ARM: it does not build there" ;;
+      SAID="unavailable for $package_system. nixpkgs has it for ${rest:-other systems} only." ;;
+    broken) SAID="marked broken in nixpkgs for $package_system" ;;
     unfree)
       if ((builders && unfree_ok)); then SAID="warn:unfree, so no cache has it: your build machines build it (nix.buildMachines)"
       elif ((builders)); then SAID="unfree: cache.nixos.org has no unfree package, and building it on your build machines needs nixpkgs.config.allowUnfree = true"
@@ -1751,20 +1758,20 @@ package_said() {
       fi ;;
     insecure) SAID="nixpkgs marks it insecure: $rest" ;;
     hydra)
-      if ((builders)); then SAID="warn:nixpkgs' cache does not build it for 64-bit ARM: your build machines build it (nix.buildMachines)"
-      else SAID="nixpkgs' cache does not build it for 64-bit ARM (meta.hydraPlatforms), and the phone builds no package itself"
+      if ((builders)); then SAID="warn:nixpkgs' cache skips $package_system. Your build machines build it (nix.buildMachines)."
+      else SAID="nixpkgs' cache skips $package_system (meta.hydraPlatforms), and the phone builds no package itself"
       fi ;;
     *)
       rest="$(package_error "$name")"
-      SAID="nixpkgs stops on it for 64-bit ARM${rest:+: $rest}" ;;
+      SAID="nixpkgs stops on it for $package_system${rest:+. $rest}" ;;
   esac
 }
-# What Nix says when it evaluates package $1 for aarch64-linux (removed, renamed, only for x86, ...): its last error line.
+# The last error line when Nix evaluates package $1 for the same system as the lookup.
 package_error() {
   local -a parts
   IFS=. read -ra parts <<< "$1"
-  NIXUP_NIXPKGS="$NIXPKGS_PATH" nix_lookup --raw --impure --expr \
-    "(import (builtins.getEnv \"NIXUP_NIXPKGS\") { system = \"aarch64-linux\"; config = { }; overlays = [ ]; }).$(nix_attrpath "${parts[@]}").outPath" \
+  NIXUP_NIXPKGS="$NIXPKGS_PATH" NIXUP_SYSTEM="$package_system" nix_lookup --raw --impure --expr \
+    "(import (builtins.getEnv \"NIXUP_NIXPKGS\") { system = builtins.getEnv \"NIXUP_SYSTEM\"; config = { }; overlays = [ ]; }).$(nix_attrpath "${parts[@]}").outPath" \
     2>&1 > /dev/null | sed -n 's/^ *error: //p' | tail -n 1 || true
 }
 # A package's name as an item of `with pkgs; [ … ]`: as it is, or pkgs."<name>" when it is no plain name (7zz).
@@ -2229,9 +2236,14 @@ questions() {
     esac
   fi
 
+  # A config can be edited without its device connected. Honour its platform then too.
+  value_of "nixpkgs hostPlatform"
+  local package_system=${NIXUP_SYSTEM:-aarch64-linux}
+  [[ $KIND != string ]] || package_system=$TEXT
+  PKG_SAID=()
   page "Terminal and Nix" "The Linux programs of the app's terminal (and ssh, and su -c nixup-shell), from nixpkgs."
   question "Nix packages for the terminal?" \
-    "Programs from nixpkgs for root's shell, by their names in nixpkgs (search.nixos.org): htop git vim rsync python3 ffmpeg … Each is looked up before it goes in, as the phone gets it: built for 64-bit ARM, and in cache.nixos.org, since the phone builds no package itself." \
+    "Enter package names from search.nixos.org, such as htop git vim rsync python3 ffmpeg. Each is checked for $package_system in nixpkgs and cache.nixos.org before it goes in." \
     "$(now_value "environment systemPackages" "none")"
   if editable "environment systemPackages" add; then
     passed=""

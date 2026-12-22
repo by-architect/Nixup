@@ -26,7 +26,7 @@ license:
   licenses/nix-on-droid-MIT.txt.
 
 - bin/nix in the Magisk module: Nix (https://github.com/NixOS/nix), as nixpkgs builds it
-  statically for aarch64-linux (nixStatic), unchanged. GNU Lesser General Public License 2.1:
+  statically for aarch64-linux and x86_64-linux (nixStatic), unchanged. GNU Lesser General Public License 2.1:
   licenses/LGPL-2.1.txt. Its version, and where its source is, are in the module's NOTICE.
 
 - nixpkgs/lib in the Magisk module: the library of nixpkgs (https://github.com/NixOS/nixpkgs),
