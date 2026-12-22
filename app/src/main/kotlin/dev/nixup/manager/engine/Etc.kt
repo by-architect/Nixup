@@ -16,8 +16,8 @@ import java.util.TimeZone
  * (environment.etc). They run in a mount namespace of their own with it over /etc (see Units).
  *
  * The users' shell there (users.users, root's too) is /etc/nixup/login ([LOGIN]): the profile's shell
- * (users.defaultUserShell, else bash), with environment.systemPackages on PATH, started the same way for an ssh session
- * (services.openssh), the app's terminal and nixup-shell. What every session starts with ([SET_ENVIRONMENT]: PATH, a
+ * (users.defaultUserShell, else bash), unless a user has a shell of their own. The terminal looks up the app's user
+ * in /etc/passwd just as sshd looks up its login. What every session starts with ([SET_ENVIRONMENT]: PATH, a
  * user's own packages first, the time zone, environment.extraInit) /etc/profile and /etc/zshenv give a user's own shell
  * too (users.users.<name>.shell). With NixOS's shells' environment (nix/shells.nix) its /etc/set-environment and
  * shells' files are the config's, and Nixup's own then only adds what the phone has ([writeSystem]: /run/current-system,
@@ -104,7 +104,7 @@ object Etc {
             machineId.writeText(java.util.UUID.randomUUID().toString().replace("-", "") + "\n")
         }
         writeLogin(etc, home, profile?.optJSONObject("shell"))
-        writeSystem(data, etc, profile?.optJSONObject("shell"))
+        writeSystem(data, etc, profile)
         // Android's own commands' folders, which NixOS's /etc/set-environment puts on PATH after the Nix ones
         // (nix/shells.nix).
         writeWhole(File(etc, "nixup/path"), androidPath().joinToString(":") + "\n")
@@ -508,16 +508,22 @@ object Etc {
     }
 
     /**
-     * /run/current-system/sw, as on NixOS: system.path ([shell]'s system: environment.systemPackages with the shells'
+     * /run/current-system/sw, as on NixOS: system.path ([profile]'s shell.system: environment.systemPackages with the shells'
      * packages), whose bin folder NixOS's /etc/set-environment puts on PATH (nix/shells.nix); gone when the profile has
      * none. [data]'s run is the view's /run. And [etc]'s nixup/usrbinenv, the env program the view's /usr/bin/env leads
      * to (environment.usrbinenv, as NixOS links its /usr/bin/env; see Units' view), gone with it.
      */
-    private fun writeSystem(data: File, etc: File, shell: JSONObject?) {
+    private fun writeSystem(data: File, etc: File, profile: JSONObject?) {
+        val shell = profile?.optJSONObject("shell")
         val system = shell?.string("system")
         link(File(data, "run/current-system/sw"), system)
         if (system == null) File(data, "run/current-system").delete()
         link(File(etc, "nixup/usrbinenv"), shell?.string("usrbinenv"))
+        // An older profile may already have setpriv for services that run as a normal user.
+        val setpriv = shell?.string("setpriv") ?: profile?.optJSONObject("units")?.let { units ->
+            units.keys().asSequence().firstNotNullOfOrNull { units.optJSONObject(it)?.string("setpriv") }
+        }
+        link(File(etc, "nixup/setpriv"), setpriv)
     }
 
     /** [file] made a link to [target] (whole or not at all), or one there removed when [target] is null. */

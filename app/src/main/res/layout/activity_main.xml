@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The bar at the top (the app's name, the terminal and the menu), five tabs' panes, and the tabs at the bottom.
-     Build: the config and the last build, each a card, over what a build says. Updates, Backups, Services and Logs: a
+     Build: the config and the last build, each a card, over what a build says. Updates, Apps, Services and Logs: a
      card with the tab's state and buttons, over its list, which has a search box. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/root"
@@ -398,7 +398,7 @@
         </LinearLayout>
 
         <LinearLayout
-            android:id="@+id/backups_pane"
+            android:id="@+id/apps_pane"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:orientation="vertical"
@@ -412,7 +412,7 @@
                 android:layout_height="wrap_content">
 
                 <TextView
-                    android:id="@+id/backups_status"
+                    android:id="@+id/apps_status"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:textAppearance="@style/TextAppearance.Nixup.Secondary"
@@ -442,7 +442,7 @@
                         android:text="@string/backup_pick" />
 
                     <Button
-                        android:id="@+id/backups_refresh"
+                        android:id="@+id/apps_refresh"
                         style="@style/Widget.Nixup.Button.Tonal"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
@@ -453,41 +453,53 @@
             </LinearLayout>
 
             <SearchView
-                android:id="@+id/backups_search"
+                android:id="@+id/apps_search"
                 style="@style/Widget.Nixup.Search"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="12dp"
                 android:queryHint="@string/search_backups" />
 
-            <ScrollView
-                android:id="@+id/backups_scroll"
+            <ListView
+                android:id="@+id/apps_list"
                 android:layout_width="match_parent"
                 android:layout_height="0dp"
                 android:layout_marginTop="8dp"
-                android:layout_weight="1">
+                android:layout_weight="1"
+                android:clipToPadding="false"
+                android:divider="@android:color/transparent"
+                android:dividerHeight="6dp"
+                android:paddingBottom="12dp" />
 
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical"
-                    android:paddingBottom="12dp">
+            <LinearLayout
+                android:id="@+id/apps_result"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="0.5"
+                android:orientation="horizontal"
+                android:visibility="gone">
 
-                    <LinearLayout
-                        android:id="@+id/backups_list"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="vertical" />
+                <ScrollView
+                    android:id="@+id/apps_scroll"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1">
 
                     <TextView
-                        android:id="@+id/backups_output"
+                        android:id="@+id/apps_output"
                         style="@style/Widget.Nixup.Console"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="4dp"
                         android:visibility="gone" />
-                </LinearLayout>
-            </ScrollView>
+                </ScrollView>
+                <Button
+                    android:id="@+id/apps_close_result"
+                    style="@style/Widget.Nixup.Button.Plain"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:contentDescription="@string/close"
+                    android:text="✕" />
+            </LinearLayout>
         </LinearLayout>
 
         <LinearLayout

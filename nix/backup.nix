@@ -15,9 +15,9 @@
 # new phone), a build that installs an app restores its data from the newest backup of a version not
 # newer than the one installed, never over data the app already has, and an app backed up with its
 # APK that is not on the phone (one from the Play Store, say) is installed from its backup, with its
-# data; an app this phone backed up and that was removed since stays removed (the Backups tab brings
+# data; an app this phone backed up and that was removed since stays removed (the Apps tab brings
 # it back by hand). Backups stay when they, or the module, leave the config.
-# The engine does it (see Backup.kt); by hand, the app's Backups tab and nixup-backup (list, now,
+# The engine does it (see Backup.kt); by hand, the app's Apps tab and nixup-backup (list, now,
 # restore, restic) back up any app or folder, and bring back an app's APK and data, or a folder.
 { config, lib, pkgs, options, ... }:
 let
@@ -83,7 +83,7 @@ let
         back from its newest backup (of a version not newer than the one installed), unless the app has data already;
         and an app backed up with its APK that is not on the phone and in no list of android.packages is installed
         from its backup. Never for an app this phone backed up and that was removed since: that one comes back only
-        by hand (the Backups tab, nixup-backup restore).
+        by hand (the Apps tab, nixup-backup restore).
       '';
     };
   };
@@ -218,7 +218,7 @@ in
       schedule = seconds cfg.schedule;
       quietTime = seconds cfg.quietTime;
       apps = resolved;
-      # For an app backed up by hand that the config does not name (nixup-backup now, the app's Backups tab).
+      # For an app backed up by hand that the config does not name (nixup-backup now, the app's Apps tab).
       defaults = { inherit (cfg.defaults) apk data include when autoRestore; };
     };
     system.build.backupStorePaths = lib.optionals (repository != null)

@@ -18,9 +18,8 @@ import java.io.File
 
 /**
  * Keeps the terminal's sessions running while the terminal is not on screen, as a foreground service with a
- * notification (which also ends them all). Each session is root's shell in Nixup's view of the phone, the one
- * nixup-shell opens: environment.systemPackages on PATH, /nix, and Android's own commands; an ssh session gets the
- * same one. The service is the client of every session and passes what they say on to the terminal on screen ([ui]).
+ * notification (which also ends them all). nixup-shell opens the app's login in Nixup's view, or root's when there
+ * is none. The service passes what each session says on to the terminal on screen ([ui]).
  */
 class TerminalService : Service(), TerminalSessionClient {
     inner class Local : Binder() {
@@ -54,8 +53,8 @@ class TerminalService : Service(), TerminalSessionClient {
         super.onDestroy()
     }
 
-    /** A new session: root's shell through su, in the view (the newest module's nixup-shell). */
-    fun newSession(): TerminalSession {
+    /** su makes the view first. Pass the app's uid after su, which can discard the caller's environment. */
+    fun newSession(root: Boolean = false): TerminalSession {
         val path = System.getenv("PATH") ?: "/system/bin:/system/xbin"
         val environment = arrayOf(
             "TERM=xterm-256color",
@@ -66,7 +65,8 @@ class TerminalService : Service(), TerminalSessionClient {
             "ANDROID_DATA=/data",
             "ANDROID_ROOT=/system",
         )
-        val command = Root.MODULE.replace("build.sh", "system/bin/nixup-shell") + "exec /system/bin/sh \$d/system/bin/nixup-shell"
+        val command = Root.MODULE.replace("build.sh", "system/bin/nixup-shell") +
+            "export NIXUP_TERMINAL_UID=${if (root) 0 else applicationInfo.uid}; exec /system/bin/sh \$d/system/bin/nixup-shell"
         val session = TerminalSession(su(path), "/", arrayOf("su", "-c", command), environment, TRANSCRIPT_ROWS, this)
         sessions += session
         updateNotification()

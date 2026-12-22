@@ -24,6 +24,9 @@ let
     system = if config.system.build.nixosShells.enabled then "${config.system.path}" else null;
     # The env program /usr/bin/env leads to (environment.usrbinenv), which Etc.kt links: none when it is null.
     usrbinenv = if config.environment.usrbinenv == null then null else "${config.environment.usrbinenv}";
+    # The app's terminal can log in as its own user with that user's groups, just as sshd does.
+    setpriv = if lib.any (user: user.app == "dev.nixup.manager") config.system.build.users.apps
+      then "${pkgs.util-linuxMinimal.bin}/bin/setpriv" else null;
   };
   # Whether a user has packages (users.users.<name>.packages), asked of the definitions alone: their packages need
   # nixpkgs, which a configuration.nix's first look has not got.
@@ -192,7 +195,7 @@ in
           (repos // { obtainium = { }; playstore = { }; });
         # The phone's own update check: on Wi-Fi only, or on mobile data too (see Updates.kt).
         updates = { inherit (config.android.updates) onlyOnUnmetered; };
-        # android.strict: the apps it keeps besides the lists'; null while it is off, when the apps it removed come back.
+        # android.strict exempts these apps in addition to the package lists. Null turns strict mode off.
         strict = if config.android.strict.enable then { inherit (config.android.strict) keep; } else null;
         # The Google account Google Play's apps come with, and where its token is (nix/playstore.nix).
         playstore = config.system.build.playstore;

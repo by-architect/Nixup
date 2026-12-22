@@ -397,7 +397,7 @@
   # Each app's APK and data, and folders, backed up by the phone itself into a restic repository
   # (encrypted, each file stored once). An app is backed up after it was used, a build that installs
   # it brings its data back, and an app not on any list comes back from its backup. By hand, any app
-  # (its APK, its data) or folder: the app's Backups tab, or su -c nixup-backup (list, status, now,
+  # (its APK, its data) or folder: the app's Apps tab, or su -c nixup-backup (list, status, now,
   # restore, restic ...). Off while repository is null.
   android.backup = {
     repository = null;                            # "/storage/<card>/Backup", "sftp:me@pc:/backup/phone", ...
@@ -531,8 +531,8 @@
     forgetUnused = null;                          # false: keep every computer (Android forgets one unused for 7 days)
   };
 
-  # SSH, as NixOS's services.openssh: logins get root's shell with the Nix packages below (environment.systemPackages),
-  # the one the app's terminal opens. root is the phone's only user, and logs in with keys only.
+  # SSH logins use each user's shell and home. Terminal uses the login with androidApp = "dev.nixup.manager"
+  # or root if none is configured. Hold + in Terminal to open a root session.
   services.openssh = {
     enable = false;                               # sshd, at boot and with each build
     package = pkgs.openssh;                       # which build
@@ -644,7 +644,7 @@
     };
   };
 
-  environment.systemPackages = with pkgs; [ ];    # Nix packages for root's shell (the app's terminal, ssh, su -c nixup-shell), like htop rsync
+  environment.systemPackages = with pkgs; [ ];    # Nix packages for Terminal, SSH and su -c nixup-shell, like htop rsync
 
   nixpkgs.config = { };                           # nixpkgs settings, like { allowUnfree = true; }
   nixpkgs.overlays = [ ];                         # changed packages (only what cache.nixos.org has)

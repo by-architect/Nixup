@@ -30,7 +30,7 @@ import java.io.File
  */
 object Device {
     val sdk = Build.VERSION.SDK_INT
-    val abis: List<String> = Build.SUPPORTED_ABIS.toList()
+    val abis: List<String> by lazy { Build.SUPPORTED_ABIS.toList() }
 
     /** The apps that can take over the updates of an app from F-Droid, and of one from its releases (Obtainium, as on GitHub and on F-Droid). */
     val FDROID = listOf("org.fdroid.fdroid", "org.fdroid.basic")
@@ -109,8 +109,9 @@ object Device {
     }
 
     /** The app's name, as the launcher shows it, or null when it is not installed (or cannot be read here). */
-    fun label(id: String): String? = try {
-        packageManager?.let { pm -> pm.getApplicationLabel(pm.getApplicationInfo(id, 0)).toString() }
+    fun label(id: String, hidden: Boolean = false): String? = try {
+        val flags = if (hidden) PackageManager.MATCH_UNINSTALLED_PACKAGES else 0
+        packageManager?.let { pm -> pm.getApplicationLabel(pm.getApplicationInfo(id, flags)).toString() }
     } catch (e: Exception) {
         null
     }
@@ -216,7 +217,7 @@ object Device {
 
     private val permissionLine = Regex("""([\w.]+): granted=(true|false)(?:, flags=\[ ?(.*?) ?])?.*""")
 
-    fun dump(id: String): Dump? {
+    fun dump(id: String, includeHidden: Boolean = false): Dump? {
         val said = run("dumpsys", "package", id).second
         if (!said.contains("Package [$id]")) return null
         val requested = HashSet<String>()
@@ -265,7 +266,7 @@ object Device {
         }
         // Uninstalled with its data kept, an app is still listed: not installed for the main user, or (One UI after a
         // restart) said to be installed with no APK left (pkg=null). A hidden one (android.strict's) is not the user's either.
-        return if (installed && apk && !hidden) Dump(requested, runtime, enabled, suspended) else null
+        return if (installed && apk && (includeHidden || !hidden)) Dump(requested, runtime, enabled, suspended) else null
     }
 
     /** Grants or revokes a runtime permission, with the user-set and user-fixed flags of the state wanted. */
@@ -779,20 +780,18 @@ object Device {
     // --- The main user's own apps (android.strict).
 
     /** The main user's apps that are not the system's: installed by hand, from a store, sideloaded, or by Nixup. */
-    fun userApps(): Set<String> = run("pm", "list", "packages", "-3", "--user", "0").second.lineSequence()
-        .map { it.trim() }.filter { it.startsWith("package:") }.map { it.removePrefix("package:") }
-        .filter { PACKAGE_NAME.matches(it) }.toSet()
+    fun userApps(): Set<String> {
+        val (status, output) = run("pm", "list", "packages", "-3", "--user", "0")
+        if (status != 0) throw Stop("Cannot list installed user apps")
+        return output.lineSequence().map { it.trim() }.filter { it.startsWith("package:") }.map { it.removePrefix("package:") }
+            .filter { PACKAGE_NAME.matches(it) }.toSet()
+    }
 
     /** Whether the app is installed for the main user (one another user alone has, or a hidden one, is not). */
     fun installedForUser(id: String): Boolean =
         run("pm", "list", "packages", "--user", "0", id).second.lineSequence().any { it.trim() == "package:$id" }
 
-    /**
-     * Hides the app from the main user, as device policies do: gone for the user (no icon, it cannot run, other apps do
-     * not find it), but kept on the phone as it is, with its data and all Android keeps of it, until [unhide].
-     */
-    fun hide(id: String): Boolean = run("pm", "hide", "--user", "0", id).second.contains("new hidden state: true")
-
+    /** Migrate an app hidden by an older strict build. New builds use setEnabledState. */
     fun unhide(id: String): Boolean = run("pm", "unhide", "--user", "0", id).second.contains("new hidden state: false")
 
     /** The app that installed it, its installer of record (which updates it, and which some apps check), or null. */

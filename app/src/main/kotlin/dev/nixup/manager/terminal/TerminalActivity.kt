@@ -33,7 +33,7 @@ import java.io.File
 import java.util.Properties
 
 /**
- * The terminal: root's shell in Nixup's view of the phone (environment.systemPackages on PATH, as an ssh session has
+ * The terminal: the user's login shell in Nixup's view of the phone (environment.systemPackages on PATH, as an ssh session has
  * it), in sessions [TerminalService] keeps running while it is not on screen. Built on Termux's terminal view: a tap
  * brings the keyboard, a long press selects text (to copy, or paste), two fingers change the text size, and a row of
  * keys gives what a phone's keyboard lacks (Esc, Tab, Ctrl, Alt, the arrows, ...). A session that ended closes with
@@ -131,7 +131,13 @@ class TerminalActivity : Activity(), ServiceConnection {
                 }
             })
         }
-        tabs.addView(button("+") { service?.let { show(it.newSession()) } })
+        tabs.addView(button("+") { show(terminal.newSession()) }.apply {
+            contentDescription = getString(R.string.terminal_new)
+            setOnLongClickListener {
+                show(terminal.newSession(root = true))
+                true
+            }
+        })
     }
 
     /** The keys a phone's keyboard lacks; Ctrl and Alt hold for the next key. */

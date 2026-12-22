@@ -39,7 +39,7 @@ import java.time.OffsetDateTime
  * [planRestore]), and installs from their snapshots the apps backed up with their APK that are not on the phone; an
  * app this phone backed up and that was removed since stays removed: it comes back only by hand.
  *
- * By hand (nixup-backup, the app's Backups tab), any installed app or folder can be backed up too, with the parts
+ * By hand (nixup-backup, the app's Apps tab), any installed app or folder can be backed up too, with the parts
  * named, and an app's APK and any of its data parts, or a folder, brought back from any of its snapshots. An app that
  * is not on the phone comes back whole: its APK first (from that snapshot, else from another of its snapshots, see
  * [apkBackup]), then its data; with no APK in any of them, it is not found.
@@ -86,6 +86,7 @@ class Backup private constructor(
     private val frozenFile = File(dir, "frozen")
     private val tmp = File(data, "tmp")
     private val view = File(data, "units/view.sh")
+    private val strict = Strict(data)
 
     // --- Running restic.
 
@@ -208,9 +209,16 @@ class Backup private constructor(
     // --- An app's parts.
 
     /** The folder of the app's APKs, when it was installed (not one that came with the phone, in /system). */
-    private fun apkDir(id: String): String? = Device.run("pm", "path", "--user", "0", id).second.lineSequence()
-        .firstOrNull { it.startsWith("package:") }?.removePrefix("package:")?.trim()
-        ?.let { File(it).parentFile?.path }?.takeIf { it.startsWith("/data/app/") }
+    private fun apkDir(id: String, strictHidden: Boolean): String? {
+        // pm path omits hidden apps. Only use -u for an app we verified as installed and hidden by Nixup.
+        val path = if (strictHidden) {
+            Device.run("pm", "list", "packages", "-f", "-u", "--user", "0", id).second.lineSequence()
+                .firstOrNull { it.startsWith("package:") && it.endsWith("=$id") }?.removeSuffix("=$id")
+        } else {
+            Device.run("pm", "path", "--user", "0", id).second.lineSequence().firstOrNull { it.startsWith("package:") }
+        }
+        return path?.removePrefix("package:")?.trim()?.let { File(it).parentFile?.path }?.takeIf { it.startsWith("/data/app/") }
+    }
 
     private fun binds(id: String, parts: Map<String, String>): String = parts.entries.joinToString("\n") { (part, path) ->
         "mkdir -p ${quote("/backup/$id/$part")} ${quote(path)}\n\"\$b\" mount --bind ${quote(path)} ${quote("/backup/$id/$part")}"
@@ -271,18 +279,22 @@ class Backup private constructor(
         return Result(snapshot, summary.optLong("data_added"), snapshot == null)
     }
 
-    private fun backupApp(id: String, settings: Settings): Boolean {
-        val installed = Device.installed(id)
+    private fun backupApp(id: String, settings: Settings, strictHidden: Boolean): Boolean {
+        val installed = Device.installed(id, hidden = strictHidden)
         if (installed == null) {
             Out.line("  $id is not installed: passed over")
             return true
         }
-        if (settings.data && hidden(id)) {
+        if (settings.data && hidden(id, strictHidden)) {
             Out.line("✘ $id: its data folder is out of sight here (an app's view of the phone, which hides the other apps' data): not backed up")
             return false
         }
         val parts = LinkedHashMap<String, String>()
-        if (settings.apk) apkDir(id)?.let { parts["apk"] = it }
+        if (settings.apk) apkDir(id, strictHidden)?.let { parts["apk"] = it }
+        if (strictHidden && settings.apk && "apk" !in parts) {
+            Out.line("✘ Cannot read the APK of $id while hidden by strict mode. Unfreeze it in Apps and try again.")
+            return false
+        }
         if (settings.data) for (part in settings.include.filter { it in AppData.FOLDERS }) AppData.path(part, id).takeIf { File(it).isDirectory }?.let { parts[part] = it }
         // What Android keeps of it outside its folders: its accounts (the accounts part), and the permissions it has.
         val accounts = if (settings.data && "accounts" in settings.include) Accounts.read(id)?.takeIf { it.length() > 0 } else null
@@ -291,7 +303,7 @@ class Backup private constructor(
             return true
         }
         val info = JSONObject().put("app", id).put("versionCode", installed.versionCode).put("versionName", installed.versionName)
-            .put("permissions", AppData.permissions(id))
+            .put("permissions", AppData.permissions(id, includeHidden = strictHidden))
         accounts?.let { info.put("accounts", it) }
         val setup = "mkdir -p ${quote("/backup/$id")}\ncat > ${quote("/backup/$id/$INFO")}\n" + binds(id, parts)
         // Its version, and the parts it has, so a restore can say what it brings back (a comma would split a tag).
@@ -337,13 +349,35 @@ class Backup private constructor(
         return true
     }
 
-    /**
-     * Backs up the apps and folders named ([only]; none: all of the config's), or with [auto] those that are due:
-     * an "auto" app once it was left in the background for quietTime (and at least once a schedule), a "schedule"
-     * one once a schedule, any but a "manual" one after it was updated, and the folders once a schedule. One named
-     * by hand need not be the config's: any installed app (with android.backup.defaults) or folder of the phone.
-     * [parts] (apk, data, deviceData, storage, media, obb, accounts) is what to take of each app instead of its settings.
-     */
+    internal data class Selection(val apps: Map<String, Settings>, val folders: List<String>, val strictHidden: Set<String>)
+
+    /** A manual selection is for this run only. Installed apps outside the schedule use android.backup.defaults. */
+    internal fun select(only: List<String>, auto: Boolean, parts: List<String>? = null): Selection {
+        parts?.let { checkParts(it, PARTS) }
+        val named = only.map { if (it.length > 1) it.trimEnd('/') else it }
+        val (paths, packages) = named.partition { it.startsWith("/") }
+        // Older strict builds hid packages from Android's installed list. Read those in place.
+        val strictHidden = if (auto) emptySet() else (if (named.isEmpty()) apps.keys else packages).filter { strict.isHidden(it) }.toSet()
+        val unknown = packages.filter { it !in apps && it !in strictHidden && Device.versionCode(it) == null }
+        if (unknown.isNotEmpty()) throw Stop("neither an installed app nor a folder (a full path): ${unknown.joinToString(", ")}")
+        val take = { settings: Settings ->
+            if (parts == null) settings
+            else Settings("apk" in parts, parts.any { it != "apk" }, parts.filter { it != "apk" }, settings.`when`, settings.autoRestore)
+        }
+        val dueApps = when {
+            named.isNotEmpty() -> packages.associateWith { take(apps[it] ?: defaults) }
+            auto -> dueApps()
+            else -> apps.mapValues { take(it.value) }
+        }
+        val dueFolders = when {
+            named.isNotEmpty() -> paths
+            auto -> folders.filter { System.currentTimeMillis() - folderState().optLong(it) >= schedule }
+            else -> folders
+        }
+        return Selection(dueApps, dueFolders, strictHidden)
+    }
+
+    /** Back up the named apps and folders, all configured items if none were named, or only due items with [auto]. */
     fun run(only: List<String>, auto: Boolean, parts: List<String>? = null): Int = locked {
         if (!Device.unlocked()) {
             // The job comes back every 15 minutes: it waits quietly.
@@ -358,30 +392,13 @@ class Backup private constructor(
             Out.line("Backups: only while charging, and the phone is not")
             return@locked 0
         }
-        parts?.let { checkParts(it, PARTS) }
-        val named = only.map { if (it.length > 1) it.trimEnd('/') else it }
-        val unknown = named.filter { it !in apps && !it.startsWith("/") && Device.versionCode(it) == null }
-        if (unknown.isNotEmpty()) throw Stop("neither an installed app nor a folder (a full path): ${unknown.joinToString(", ")}")
-        val take = { settings: Settings ->
-            if (parts == null) settings
-            else Settings("apk" in parts, parts.any { it != "apk" }, parts.filter { it != "apk" }, settings.`when`, settings.autoRestore)
-        }
-        val dueApps = when {
-            named.isNotEmpty() -> named.filter { !it.startsWith("/") }.associateWith { take(apps[it] ?: defaults) }
-            auto -> dueApps()
-            else -> apps.mapValues { take(it.value) }
-        }
-        val dueFolders = when {
-            named.isNotEmpty() -> named.filter { it.startsWith("/") }
-            auto -> folders.filter { System.currentTimeMillis() - folderState().optLong(it) >= schedule }
-            else -> folders
-        }
+        val (dueApps, dueFolders, strictHidden) = select(only, auto, parts)
         if (dueApps.isEmpty() && dueFolders.isEmpty()) {
             if (!auto) Out.line("Backups: nothing to back up")
             return@locked 0
         }
         // What the backup needs, there before it starts: an automatic one waits for the next check, one by hand says why.
-        preflight(dueApps, dueFolders, auto)?.let { why ->
+        preflight(dueApps, dueFolders, auto, strictHidden)?.let { why ->
             if (!auto) throw Stop("the backup cannot run now: $why", TEMPORARY)
             waiting(why)
             return@locked 0
@@ -399,7 +416,7 @@ class Backup private constructor(
             return@locked 1
         }
         Out.line("Backing up $what into $repository")
-        val failedApps = dueApps.filter { (id, settings) -> !backupApp(id, settings) }.keys
+        val failedApps = dueApps.filter { (id, settings) -> !backupApp(id, settings, id in strictHidden) }.keys
         val failedFolders = dueFolders.filter { !backupFolder(it) }
         val failed = failedApps.size + failedFolders.size
         val succeeded = dueApps.size + dueFolders.size - failed
@@ -421,7 +438,7 @@ class Backup private constructor(
      * with some room always kept free); and for an automatic one, the phone short of memory or hot, unless it has been
      * waiting 6 hours already.
      */
-    private fun preflight(apps: Map<String, Settings>, folders: List<String>, auto: Boolean): String? {
+    private fun preflight(apps: Map<String, Settings>, folders: List<String>, auto: Boolean, strictHidden: Set<String>): String? {
         if (repository.startsWith("/")) {
             // An SD card's (or USB storage's) repository: its card must be in, and mounted: Android makes the folder it is
             // mounted on first, and mounts it only once the phone is first unlocked after it starts (a backup at the unlock
@@ -433,7 +450,7 @@ class Backup private constructor(
             val stat = runCatching { android.os.StatFs(there.path) }.getOrNull() ?: return null
             val free = stat.availableBytes
             val keep = maxOf(256L shl 20, stat.totalBytes / 50)
-            val need = apps.entries.sumOf { (id, settings) -> grown(id, settings) } + folders.sumOf { grownFolder(it) }
+            val need = apps.entries.sumOf { (id, settings) -> grown(id, settings, id in strictHidden) } + folders.sumOf { grownFolder(it) }
             if (free < need + keep) {
                 return "the repository's storage has ${Out.size(free)} free; this backup needs about ${Out.size(need)}, and ${Out.size(keep)} stays free"
             }
@@ -453,9 +470,9 @@ class Backup private constructor(
     }
 
     /** What is new in [id] since its last backup, about: what it has now less what it had then (all of it, the first time). */
-    private fun grown(id: String, settings: Settings): Long {
-        if (Device.versionCode(id) == null) return 0
-        val paths = (if (settings.apk) listOfNotNull(apkDir(id)) else emptyList()) +
+    private fun grown(id: String, settings: Settings, strictHidden: Boolean): Long {
+        if (!strictHidden && Device.versionCode(id) == null) return 0
+        val paths = (if (settings.apk) listOfNotNull(apkDir(id, strictHidden)) else emptyList()) +
             (if (settings.data) settings.include.filter { it in AppData.FOLDERS }.map { AppData.path(it, id) }.filter { File(it).isDirectory } else emptyList())
         val now = sizeOf(paths)
         val then = state().optJSONObject(id)?.optLong("size", -1L) ?: -1L
@@ -478,7 +495,7 @@ class Backup private constructor(
     }
 
     /**
-     * An automatic backup waits: kept in the state (the Backups tab says it), and told when the reason is new; a full
+     * An automatic backup waits: kept in the state (the Apps tab says it), and told when the reason is new; a full
      * or missing storage, which needs the user, is told in a notification too (once a day at most).
      */
     private fun waiting(why: String) {
@@ -504,8 +521,8 @@ class Backup private constructor(
     /** Whether [id] is due for a backup by itself, and why (or why not). */
     private fun why(id: String, settings: Settings, usage: Map<String, Device.Use>?): Pair<Boolean, String> {
         val now = System.currentTimeMillis()
-        if (settings.`when` == "manual") return false to "manual: only with nixup-backup now"
-        val installed = Device.versionCode(id) ?: return false to "not installed"
+        if (settings.`when` == "manual") return false to "manual only"
+        val installed = Device.versionCode(id) ?: return false to if (strict.isHidden(id)) "hidden by strict mode" else "not installed"
         val last = state().optJSONObject(id)
         val lastTime = last?.optLong("time") ?: 0L
         val use = usage?.get(id)
@@ -549,7 +566,7 @@ class Backup private constructor(
         return 0
     }
 
-    /** The same as [status], for the app's Backups tab: and what an app named by hand is backed up with (defaults). */
+    /** The same as [status], for the app's Apps tab: and what an app named by hand is backed up with (defaults). */
     fun statusJson(): JSONObject {
         val usage = Device.usage(System.currentTimeMillis() - 7 * DAY)
         val appList = JSONArray()
@@ -608,18 +625,17 @@ class Backup private constructor(
     /**
      * What a build restores: the data of the apps it installs ([installing]: each one's version code, when known),
      * and the apps backed up with their APK that are neither on the phone nor in the config's lists ([listed]), from
-     * their backups; with android.strict, only the ones it keeps ([allowed]: any other would go again), and none it
+     * their backups; with android.strict, only the ones it keeps enabled ([allowed]), and none it
      * brings back itself with the data they kept ([back]). A repository that cannot be read keeps nothing from
      * building: the apps come without their data.
      */
     fun planRestore(installing: Map<String, Long?>, listed: Set<String>, allowed: Set<String>? = null, back: Set<String> = emptySet()) {
-        // (An app strict removes, on no list nor in its keep, is strict's: backups leave it.)
         val candidates = apps.filter { (id, settings) ->
             settings.autoRestore && id !in back && (allowed == null || id in allowed || id in listed || id in installing)
         }
         // An app this phone backed up and that is not on it now was removed: it comes back only by hand.
         val removed = candidates.keys.filter { state().has(it) && Device.versionCode(it) == null }.toSet()
-        if (removed.isNotEmpty()) Out.line("Backups: not brought back by themselves, as they were removed since this phone backed them up (the Backups tab restores them): ${removed.joinToString(", ")}")
+        if (removed.isNotEmpty()) Out.line("Backups: not brought back by themselves, as they were removed since this phone backed them up (the Apps tab restores them): ${removed.joinToString(", ")}")
         val fresh = candidates.filterKeys { it in installing && it !in removed }
         val missing = candidates.filter { (id, settings) -> id !in removed && id !in listed && id !in installing && settings.apk && Device.versionCode(id) == null }
         if (fresh.isEmpty() && missing.isEmpty()) return
@@ -663,7 +679,8 @@ class Backup private constructor(
      * Whether the installed [id]'s own data folder, which Android makes at its install, is out of sight: so it is in
      * an app's view of the phone (a root shell an app started), where Android hides the other apps' data folders.
      */
-    private fun hidden(id: String): Boolean = !File(AppData.path("data", id)).isDirectory && Device.uid(id) != null
+    private fun hidden(id: String, strictHidden: Boolean = false): Boolean =
+        !File(AppData.path("data", id)).isDirectory && (strictHidden || Device.uid(id) != null)
 
     /** An app's data has nothing but what Android makes at its install (cache and code_cache, empty). */
     private fun hasData(id: String): Boolean = listOf("data", "deviceData").any { part ->
@@ -835,6 +852,7 @@ class Backup private constructor(
      */
     fun restoreNow(id: String, snapshotId: String?, parts: List<String>? = null): Int = locked {
         if (!Device.unlocked()) throw Stop("the phone was not unlocked since it started: the apps' data is out of reach until then")
+        if (strict.isHidden(id)) throw Stop("Unfreeze $id in Apps before restoring it")
         parts?.let { checkParts(it, PARTS) }
         val installed = Device.versionCode(id)
         val all = snapshots(id).filter { !it.warm }
@@ -1002,7 +1020,7 @@ class Backup private constructor(
         return 0
     }
 
-    /** The same as [list], for the app's Backups tab. */
+    /** The same as [list], for the app's Apps tab. */
     fun listJson(what: String?): JSONObject = JSONObject().put("configured", true).put("repository", repository).put(
         "snapshots",
         JSONArray(listed(what).map { s ->

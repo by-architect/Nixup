@@ -1,134 +1,139 @@
 package dev.nixup.manager.engine
 
+import android.content.pm.PackageManager
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
 /**
- * android.strict: the phone has the config's apps and no others. A build removes each app of the main user that is not
- * one of the system's (installed by hand, from a store, sideloaded) when no list of android.packages has it, nor
- * android.strict.keep, nor the config needs it otherwise (a user's androidApp). It is hidden
- * from the user (`pm hide`), as Android's device policies remove an app: gone for the user (no icon, it cannot run or be
- * found by other apps), but kept on the phone as it was, with its data and all Android keeps of it (permissions, special
- * access, notification settings, accounts, its installer of record). An uninstall would lose those, and a reinstall can be
- * refused (a phone maker's own preloads, as One UI's). The apps it hid are listed in hidden, so it brings them back
- * (`pm unhide`) exactly as they were when strict is off again, when keep or a list names one, and every one of them when
- * the module is removed. Nixup's app and the root solution's always stay, and the launcher and the keyboard in use are
- * refused, as debloat refuses them (the apps that came with the phone are debloat's).
+ * android.strict disables unlisted apps for the main user. AppSettings applies the same enabled=false setting as
+ * android.apps and remembers its original value. Enabling an app by hand leaves the plan for the next build intact.
+ * Older builds used pm hide. Keep their journal until each app has been brought back or migrated to disabled.
  */
-class Strict(data: File, spec: JSONObject? = null, needed: Set<String> = emptySet()) {
+class Strict(private val data: File, spec: JSONObject? = null, needed: Set<String> = emptySet()) {
     private val hiddenFile = File(data, "hidden")
 
-    /** With strict on ([spec]), the apps it leaves besides the lists': keep's, and the ones the config needs ([needed]); null while it is off. */
-    val keep: Set<String>? = spec?.let { json -> json.optJSONArray("keep")?.let { list -> (0 until list.length()).map { list.getString(it) } }.orEmpty().toSet() + needed }
+    val keep: Set<String>? = spec?.let { it.strings("keep").toSet() + needed }
 
-    private var removals: List<String> = emptyList()
-    private var comebacks: List<String> = emptyList()
+    /** All apps strict manages, including those already disabled. */
+    var disabling: Set<String> = emptySet()
+        private set
 
-    /** The apps it hid that are no longer hidden (installed again, or unhidden by hand) or no longer on the phone. */
+    /** Previously hidden apps to make available before installing updates. */
+    var bringingBack: Set<String> = emptySet()
+        private set
+
+    private var migrating: Set<String> = emptySet()
     private var stale: List<String> = emptyList()
 
-    /** The apps this build removes. */
-    val removing: Set<String> get() = removals.toSet()
+    /** Changes to the old hidden list. AppSettings reports changes to enabled states. */
+    val changes: Boolean get() = bringingBack.isNotEmpty() || migrating.isNotEmpty() || stale.isNotEmpty()
 
-    /** The apps this build brings back. */
-    val bringingBack: Set<String> get() = comebacks.toSet()
+    fun hidden(id: String): Device.Installed? = if (isHidden(id)) Device.installed(id, hidden = true) else null
 
-    val changes: Boolean get() = removals.isNotEmpty() || comebacks.isNotEmpty() || stale.isNotEmpty()
+    fun isHidden(id: String): Boolean = id in readHidden() && Device.hiddenForUser(id)
 
-    /**
-     * What an app it hid is (its version and keys), while it is: a list that has the app now plans from that, as an
-     * update of it once it is back (it stays the user's app, not one the module installed).
-     */
-    fun hidden(id: String): Device.Installed? = if (id in readHidden() && Device.hiddenForUser(id)) Device.installed(id, hidden = true) else null
+    private fun protectedApps() = ROOT_APPS + NIXUP + listOfNotNull(Device.hiddenMagiskApp())
 
-    /**
-     * Plans the apps to remove, the main user's that no list has ([listed]) nor [keep], but for those going already as
-     * they left the config ([leaving]: the module's own), and the apps to bring back. [homeApp] is the app the config
-     * makes the home app and [keyboardApp] the one whose keyboard it sets. Says what will change, and adds what keeps the
-     * build from running to [problems]. (The settings the config gives an app it removes are told of by AppSettings.)
-     */
-    fun plan(listed: Set<String>, leaving: Set<String>, homeApp: String?, keyboardApp: String?, problems: MutableList<String>) {
-        val users = Device.userApps()
-        val toRemove = ArrayList<String>()
+    /** A manual freeze has no replacement ready for the current launcher or keyboard. Recheck at the time of the tap. */
+    private fun freezable(): Set<String> {
+        val launchers = runCatching { Device.roleHolders("android.app.role.HOME") }.getOrNull() ?: return emptySet()
+        val profile = File(data, "profile.json")
+        val android = if (profile.isFile) JSONObject(profile.readText()).optJSONObject("android") else null
+        val stays = protectedApps() + launchers + Device.deviceAdmins() + Device.secureSetting("default_input_method").substringBefore('/')
+        return Device.userApps() - stays - appsOfUsers(android)
+    }
+
+    /** The app reads disabled states from Android. Only the older hidden apps are missing from its package list. */
+    fun appsJson(): JSONObject {
+        val hidden = JSONArray()
+        for (id in readHidden().filter { Device.hiddenForUser(it) }) {
+            hidden.put(JSONObject().put("id", id).put("name", Device.label(id, hidden = true) ?: id))
+        }
+        return JSONObject().put("hidden", hidden).put("freezable", JSONArray(freezable()))
+    }
+
+    /** A manual change does not alter the config or overwrite the original state saved by a build. */
+    fun setFrozen(id: String, freeze: Boolean): Int {
+        if (!PACKAGE_NAME.matches(id)) throw Stop("Invalid package name: $id")
+        if (freeze) {
+            if (id !in freezable()) throw Stop("$id cannot be frozen. It is protected or no longer installed.")
+        } else if (isHidden(id)) {
+            if (!unhide(id)) return 1
+        } else if (id !in Device.userApps()) {
+            throw Stop("$id is not an installed user app")
+        }
+        val state = if (freeze) PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER else PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+        Device.setEnabledState(id, state)
+        if (Device.dump(id)?.enabled != state) throw Stop("Android could not ${if (freeze) "disable" else "enable"} $id", 1)
+        Out.line(if (freeze) "✔ Disabled $id" else "✔ Enabled $id")
+        return 0
+    }
+
+    /** Select unlisted apps on every build, including apps the user enabled in Apps after the previous build. */
+    fun plan(listed: Set<String>, homeApp: String?, keyboardApp: String?, problems: MutableList<String>) {
+        val recorded = readHidden()
+        val hidden = recorded.filter { Device.hiddenForUser(it) }.toSet()
+        stale = recorded - hidden
+        val toDisable = linkedSetOf<String>()
         val warnings = ArrayList<String>()
         if (keep != null) {
-            val stays = ROOT_APPS + NIXUP + listOfNotNull(Device.hiddenMagiskApp())
+            val users = Device.userApps() + hidden
+            val stays = protectedApps()
             val admins = Device.deviceAdmins()
             val launchers = runCatching { Device.roleHolders("android.app.role.HOME") }.getOrNull()
             val keyboard = Device.secureSetting("default_input_method").substringBefore('/')
             val why = "no list of android.packages has it, nor android.strict.keep"
             for (id in users.sorted()) {
-                if (id in listed || id in keep || id in leaving || id in stays) continue
+                if (id in listed || id in keep || id in stays) continue
                 val refused = when {
-                    id == homeApp -> "android.apps.\"$id\".defaultFor: $id is to be the home app, and strict would remove it ($why): list it, or add it to android.strict.keep"
+                    id == homeApp -> "android.apps.\"$id\".defaultFor: $id is to be the home app, and strict would disable it ($why): list it, or add it to android.strict.keep"
                     launchers.orEmpty().contains(id) && homeApp == null ->
-                        "android.strict: $id is the launcher in use, and strict would remove it ($why): list it, add it to android.strict.keep, or make another app the home app (android.apps.<app>.defaultFor = [ \"home\" ])"
-                    id == keyboardApp -> "android.settings.keyboard.default: it is $id's keyboard, and strict would remove $id ($why): list it, or add it to android.strict.keep"
+                        "android.strict: $id is the launcher in use, and strict would disable it ($why): list it, add it to android.strict.keep, or make another app the home app (android.apps.<app>.defaultFor = [ \"home\" ])"
+                    id == keyboardApp -> "android.settings.keyboard.default: it is $id's keyboard, and strict would disable $id ($why): list it, or add it to android.strict.keep"
                     id == keyboard && keyboardApp == null ->
-                        "android.strict: $id's keyboard is the one in use, and strict would remove it ($why): list it, add it to android.strict.keep, or set another keyboard (android.settings.keyboard.default)"
+                        "android.strict: $id's keyboard is the one in use, and strict would disable it ($why): list it, add it to android.strict.keep, or set another keyboard (android.settings.keyboard.default)"
                     else -> null
                 }
                 when {
                     refused != null -> problems += refused
                     id in admins -> warnings += "android.strict: $id is a device admin app, which Android does not let go, so it is left: add it to android.strict.keep, " +
                         "or let it go in Settings → Security → Device admin apps"
-                    else -> toRemove += id
+                    else -> toDisable += id
                 }
             }
-            // (Without the launcher in use known, one of them may be it: none goes, rather than leave the phone without one.)
-            if (launchers == null && toRemove.isNotEmpty()) {
-                warnings += "android.strict: which app is the launcher in use cannot be read here, so strict removes nothing this time (${toRemove.joinToString(", ")})"
-                toRemove.clear()
+            // Never treat a failed lookup as turning strict mode off. That would re-enable previously disabled apps.
+            if (launchers == null && toDisable.isNotEmpty()) {
+                problems += "android.strict: cannot check the active launcher. Try building again."
             }
         }
-        val hidden = readHidden()
-        val stillHidden = hidden.filter { Device.hiddenForUser(it) }
-        removals = toRemove
-        comebacks = stillHidden.filter { keep == null || it in listed || it in keep }
-        stale = hidden - stillHidden.toSet()
-
-        val lines = ArrayList<String>()
-        if (removals.isNotEmpty()) lines += "  to remove (${removals.size}, on no list; hidden for this user, they stay on the phone as they are): ${removals.joinToString(", ")}"
-        if (comebacks.isNotEmpty()) {
-            val why = if (keep == null) "strict is off" else "a list or android.strict.keep has them now"
-            lines += "  to bring back (${comebacks.size}, as they were: $why): ${comebacks.joinToString(", ")}"
-        }
-        if (stale.isNotEmpty()) lines += "  no longer hidden by it (${stale.size}, installed again or unhidden by hand, or gone): ${stale.joinToString(", ")}"
-        if (lines.isNotEmpty()) {
-            Out.line("Strict:")
-            lines.forEach { Out.line(it) }
-        }
+        disabling = toDisable
+        migrating = hidden intersect disabling
+        bringingBack = hidden - migrating
+        if (migrating.isNotEmpty()) Out.line("Strict: switching hidden apps to disabled: ${migrating.joinToString(", ")}")
+        if (bringingBack.isNotEmpty()) Out.line("Strict: bringing back ${bringingBack.joinToString(", ")}")
         warnings.forEach { Out.line("⚠ $it") }
     }
 
-    /** Brings back the apps planned, before the installs (a list that has one now may update it after). Returns how many failed. */
     fun bringBack(): Int {
         if (stale.isNotEmpty()) writeHidden(readHidden() - stale.toSet())
-        return comebacks.count { !unhide(it) }
+        return bringingBack.count { !unhide(it) }
     }
 
-    /** Removes the apps planned. Returns how many could not be removed. */
-    fun remove(): Int = removals.count { !hide(it) }
+    /** Never expose an old hidden app while it can still run. Failed migrations stay recorded for the next build. */
+    fun finishMigration(): Int = migrating.count { id ->
+        if (Device.dump(id, includeHidden = true)?.enabled in 2..4) !unhide(id)
+        else {
+            Out.line("✘ $id is still hidden because Android did not disable it")
+            true
+        }
+    }
 
     /** Brings back every app it hid (the module is being removed); one no longer hidden is let go. Returns how many failed. */
     fun restoreAll(): Int {
         val (hidden, stale) = readHidden().partition { Device.hiddenForUser(it) }
         if (stale.isNotEmpty()) writeHidden(readHidden() - stale.toSet())
         return hidden.count { !unhide(it) }
-    }
-
-    private fun hide(id: String): Boolean {
-        // Listed first: an app hidden is never one the module has lost track of.
-        writeHidden(readHidden() + id)
-        Device.hide(id)
-        // By what the phone has after, not by what pm said.
-        if (Device.hiddenForUser(id) && !Device.installedForUser(id)) {
-            Out.line("✔ Removed $id for this user (hidden: it stays on the phone as it is, with its data; android.strict.keep, a list, or strict off brings it back)")
-            return true
-        }
-        writeHidden(readHidden() - id)
-        Out.line("✘ Could not remove $id")
-        return false
     }
 
     private fun unhide(id: String): Boolean {
@@ -138,17 +143,21 @@ class Strict(data: File, spec: JSONObject? = null, needed: Set<String> = emptySe
             return false
         }
         writeHidden(readHidden() - id)
-        Out.line("✔ $id back as it was")
+        Out.line("✔ Unhid $id")
         return true
     }
 
-    private fun readHidden(): List<String> = if (hiddenFile.isFile) hiddenFile.readLines().filter { it.isNotBlank() } else emptyList()
+    private fun readHidden(): List<String> = if (hiddenFile.isFile) hiddenFile.readLines().filter { PACKAGE_NAME.matches(it) } else emptyList()
 
     private fun writeHidden(ids: List<String>) {
         if (ids.isEmpty()) hiddenFile.delete() else writeWhole(hiddenFile, ids.distinct().joinToString("") { "$it\n" })
     }
 
     companion object {
+        fun appsOfUsers(android: JSONObject?): Set<String> = android?.optJSONObject("users")?.optJSONArray("apps")?.let { apps ->
+            (0 until apps.length()).map { apps.getJSONObject(it).getString("app") }.toSet()
+        }.orEmpty()
+
         private const val NIXUP = "dev.nixup.manager"
 
         /** The root solutions' own apps (Magisk and its forks, KernelSU and its forks, APatch), which strict always leaves. */

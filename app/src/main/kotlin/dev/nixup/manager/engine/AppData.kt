@@ -44,8 +44,8 @@ object AppData {
     fun libLink(folder: File) = Files.isSymbolicLink(File(folder, "lib").toPath())
 
     /** The app's runtime permissions as they are now: granted or not, and whether the user set or fixed them. */
-    fun permissions(id: String): JSONObject = JSONObject().apply {
-        Device.dump(id)?.runtime?.forEach { (name, p) ->
+    fun permissions(id: String, includeHidden: Boolean = false): JSONObject = JSONObject().apply {
+        Device.dump(id, includeHidden)?.runtime?.forEach { (name, p) ->
             put(name, JSONObject().put("granted", p.granted).put("userSet", p.userSet).put("userFixed", p.userFixed))
         }
     }

@@ -29,6 +29,10 @@ android {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("io.mockk:mockk:1.14.6")
+    testImplementation("org.json:json:20250517")
+
     // The terminal: Termux's emulator and view.
     implementation(project(":terminal-view"))
     // Google Play, as Aurora Store reaches it (GPL-3.0): the engine downloads android.packages.playstore with it.

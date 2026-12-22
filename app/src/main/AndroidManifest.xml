@@ -11,7 +11,7 @@
     <!-- The terminal's sessions keep running while it is closed, with a notification. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
-    <!-- The Backups tab lists the installed apps to back up by hand, with their names. -->
+    <!-- The Apps tab lists the installed apps to back up by hand, with their names. -->
     <uses-permission
         android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
@@ -67,7 +67,7 @@
             </intent-filter>
         </activity>
 
-        <!-- The terminal: root's shell in Nixup's view, with the config's Nix packages. An app of its own on the home
+        <!-- The terminal: the user's shell in Nixup's view, with the config's Nix packages. An app of its own on the home
              screen and in the recent apps (its icon, its task), which Nixup's menu opens too. -->
         <activity
             android:name=".terminal.TerminalActivity"

@@ -1,7 +1,6 @@
 #!/system/bin/sh
 # nixup-shell: root's shell, or a command, in Nixup's view of the phone, where /nix exists and the config's
-# environment.systemPackages are on PATH, as on any Linux with Nix. The app's terminal opens it, and an ssh session
-# (services.openssh) gets the same one (/etc/nixup/login, which the engine writes):
+# environment.systemPackages are on PATH. The app's terminal passes its uid to open its own login, if configured.
 #   su -c nixup-shell             a login shell (bash, when the config has Nix packages)
 #   su -c 'nixup-shell htop'      one command
 # The view is the one Nixup's services run in (Android's folders as they are, Nixup's /etc, /var and /run, a /tmp
@@ -38,7 +37,40 @@ quoted() { printf " '%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 script=$DATA/tmp/nixup-shell.$$
 mkdir -p "$DATA/tmp"
 {
-  printf "export TERM='%s'\n" "${TERM:-xterm-256color}"
+  echo 'export TERM="${TERM:-xterm-256color}"'
+  if [ $# -eq 0 ] && [ -n "$NIXUP_TERMINAL_UID" ]; then
+    # Only the app's terminal. Find its login in the view, where the same passwd, groups and homes as sshd's exist.
+    printf "busybox='%s'\n" "$busybox"
+    cat <<'TERMINAL'
+terminal_uid=$NIXUP_TERMINAL_UID
+unset NIXUP_TERMINAL_UID ZDOTDIR XDG_RUNTIME_DIR __NIXUP_SET_ENVIRONMENT_DONE __NIXOS_SET_ENVIRONMENT_DONE __ETC_PROFILE_DONE
+login= root_shell= root_home=
+while IFS=: read -r name x uid gid gecos home shell; do
+  [ "$uid" = 0 ] && [ "$name" = root ] && root_shell=$shell && root_home=$home
+  [ "$uid" = "$terminal_uid" ] && [ "$uid" -ge 10000 ] && [ "$shell" != /system/bin/false ] || continue
+  login=$name
+  break
+done < /etc/passwd
+if [ -n "$login" ]; then
+  export USER="$login" LOGNAME="$login" HOME="$home" SHELL="$shell"
+  # Drop root and its groups before entering the user's home or running any of the user's startup files.
+  set -- /system/bin/sh -c 'cd "$HOME" || exit 1
+    if [ "$SHELL" = /etc/nixup/login ]; then exec "$SHELL"; fi
+    exec "$SHELL" -l'
+  if [ -x /etc/nixup/setpriv ]; then
+    exec /etc/nixup/setpriv --reuid="$uid" --regid="$gid" --init-groups -- "$@"
+  fi
+  # Older profiles lack setpriv. Busybox knows Android's user names and drops supplementary groups.
+  exec "$busybox" setuidgid "u0_a$((uid - 10000))" "$@"
+fi
+export USER=root LOGNAME=root
+if [ -n "$root_shell" ] && [ "$root_shell" != /etc/nixup/login ]; then
+  export HOME="$root_home" SHELL="$root_shell"
+  cd "$HOME" || exit 1
+  exec "$SHELL" -l
+fi
+TERMINAL
+  fi
   # Root's shell, as the engine wrote it for the profile in place.
   echo 'if [ -x /etc/nixup/login ]; then'
   if [ $# -gt 0 ]; then

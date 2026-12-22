@@ -9,7 +9,7 @@ import java.io.File
  * string. The state an app had before the module first changed a setting is kept in original/apps.json, and is
  * written back when the setting leaves the config, and for every app when the module is removed.
  */
-class AppSettings(data: File) {
+class AppSettings(data: File, private val disabling: Set<String> = emptySet()) {
     private val journalFile = File(data, "original/apps.json")
     private val journal: JSONObject = if (journalFile.isFile) JSONObject(journalFile.readText()) else JSONObject()
     private val dumps = HashMap<String, Device.Dump?>()
@@ -34,8 +34,10 @@ class AppSettings(data: File) {
     fun plan(apps: JSONObject, installing: Set<String>, removing: Set<String>, problems: MutableList<String>) {
         val plans = ArrayList<Planned>()
         val warnings = ArrayList<String>()
-        for (app in apps.keys()) {
+        for (app in apps.keys().asSequence().toSet() + disabling) {
             when {
+                // Strict manages only the enabled state. Give back any other settings this app used to have.
+                app in disabling -> plans += Planned(app, listOf(enabled(false)), journalKeys(app) - "enabled")
                 app in removing -> warnings += "android.apps.\"$app\": $app is being removed, so its settings are not applied"
                 dump(app) != null -> {
                     val wants = wants(app, apps.getJSONObject(app), problems, warnings)
@@ -50,7 +52,7 @@ class AppSettings(data: File) {
             }
         }
         for (app in journal.keys()) {
-            if (!apps.has(app)) plans += Planned(app, emptyList(), journalKeys(app))
+            if (!apps.has(app) && app !in disabling) plans += Planned(app, emptyList(), journalKeys(app))
         }
         planned = plans
 
@@ -96,6 +98,24 @@ class AppSettings(data: File) {
             }
             for (want in wants) failed += change(p.app, want)
             for (key in p.giveBack) failed += giveBack(p.app, key)
+        }
+        return failed
+    }
+
+    /** Last, after the new launcher and keyboard are in place. Use the same journal as android.apps.<app>.enabled. */
+    fun disableUnlisted(): Int {
+        if (disabling.isEmpty()) return 0
+        val launchers = runCatching { Device.roleHolders("android.app.role.HOME") }.getOrNull()
+        val keyboard = Device.secureSetting("default_input_method").substringBefore('/')
+        var failed = 0
+        for (p in planned.filter { it.app in disabling }) {
+            if (launchers == null || p.app in launchers || p.app == keyboard) {
+                Out.line("✘ Cannot safely disable ${p.app}. Check the current launcher and keyboard.")
+                failed++
+                continue
+            }
+            for (key in p.giveBack) failed += giveBack(p.app, key)
+            failed += change(p.app, enabled(false))
         }
         return failed
     }
@@ -176,6 +196,10 @@ class AppSettings(data: File) {
     private fun holds(app: String, want: Want) = read(app, want.key)?.let(want.holds) ?: false
 
     // --- What the config's options mean, setting by setting.
+
+    private fun enabled(on: Boolean) = Want("enabled", if (on) "enabled" else "disabled", if (on) "1" else "3") {
+        (it == "0" || it == "1") == on
+    }
 
     private fun wants(app: String, settings: JSONObject, problems: MutableList<String>, warnings: MutableList<String>): List<Want> {
         val dump = dump(app) ?: return emptyList()
@@ -262,12 +286,7 @@ class AppSettings(data: File) {
             val pause = settings.getBoolean("pauseIfUnused")
             wants += opWant("op:AUTO_REVOKE_PERMISSIONS_IF_UNUSED", "pauseIfUnused ${if (pause) "on" else "off"}", if (pause) "allow" else "ignore")
         }
-        if (settings.has("enabled")) {
-            val enabled = settings.getBoolean("enabled")
-            wants += Want("enabled", if (enabled) "enabled" else "disabled", if (enabled) "1" else "3") {
-                (it == "0" || it == "1") == enabled
-            }
-        }
+        if (settings.has("enabled")) wants += enabled(settings.getBoolean("enabled"))
         if (settings.has("paused")) {
             val paused = settings.getBoolean("paused")
             wants += Want("suspended", if (paused) "paused" else "not paused", if (paused) "1" else "0") { it == (if (paused) "1" else "0") }
@@ -406,7 +425,7 @@ class AppSettings(data: File) {
     private fun enabledComponents(key: String) =
         Device.secureSetting(key).split(':').filter { it.isNotBlank() }.map { Device.fullComponent(it) }
 
-    private fun dump(app: String): Device.Dump? = dumps.getOrPut(app) { Device.dump(app) }
+    private fun dump(app: String): Device.Dump? = dumps.getOrPut(app) { Device.dump(app, includeHidden = app in disabling) }
 
     private fun effectiveOp(state: String?): String {
         val (uidMode, packageMode) = (state ?: "default,default").split(',')

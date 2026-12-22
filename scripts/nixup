@@ -2020,14 +2020,14 @@ questions() {
     esac
   fi
 
-  question "Remove the apps the config does not list?" \
-    "Strict mode: each build hides every app installed by hand that no list of the config has. It stays on the phone with its data, and comes back as it was when strict is off again. Nixup, the root app, the keyboard and the launcher in use always stay." \
+  question "Disable apps the config does not list?" \
+    "Strict mode disables unlisted user apps on each build and keeps their data. You can unfreeze them in Apps until the next build. Nixup, the root app, the active keyboard and the launcher are protected." \
     "$(now_bool "android strict enable" on off false)"
   if editable "android strict enable" set; then
     eds
     case $KEY in
       e)
-        plan_set "android strict enable" true "the apps no list has are removed" "Strict: apps the config does not list are removed"
+        plan_set "android strict enable" true "disable unlisted user apps on each build" "Strict mode disables unlisted user apps"
         ask "Apps to keep all the same (package names, split by spaces; Enter: none)" "" ""
         for s in $ANSWER; do
           [[ $s =~ ^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$ ]] || { warn "$s is not a package name (like com.example.bank): left out"; continue; }
@@ -2075,7 +2075,7 @@ questions() {
   fi
 
   question "An SSH server on the phone?" \
-    "ssh root@<phone> gets root's shell, with the config's Nix packages, as the app's terminal has it; it lets in keys only. Through Tailscale it reaches the phone from anywhere." \
+    "ssh root@<phone> opens root's shell with the config's Nix packages. It accepts keys only. Through Tailscale it reaches the phone from anywhere." \
     "$(now_bool "services openssh enable" on off false)"
   if editable "services openssh enable" set; then
     eds

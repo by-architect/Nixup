@@ -2,7 +2,7 @@
     <string name="app_name">Nixup</string>
     <string name="tab_build">Build</string>
     <string name="tab_updates">Updates</string>
-    <string name="tab_backups">Backups</string>
+    <string name="tab_apps">Apps</string>
     <string name="tab_services">Services</string>
     <string name="tab_logs">Logs</string>
     <plurals name="tab_updates_count">
@@ -116,18 +116,28 @@
     <string name="channel_connections">Connections (Tailscale)</string>
     <string name="progress_count">%1$d of %2$d</string>
 
-    <!-- Backups. -->
-    <string name="backups_none">No backups: the last build has none.\n\nSet a repository and its password in the config, then build:\n  android.backup.repository = \"/storage/emulated/0/Backup\";\n  android.backup.passwordFile = ./backup-password;\nThe phone then backs up the apps and folders the config names by itself, and here any app (its APK, its data) or folder can be backed up and brought back.</string>
+    <!-- Apps and backups. -->
+    <string name="apps_frozen">Frozen apps</string>
+    <string name="apps_installed">Installed apps</string>
+    <string name="app_frozen">Frozen</string>
+    <string name="app_frozen_restore">Frozen · Unfreeze to restore</string>
+    <string name="freeze">Freeze</string>
+    <string name="unfreeze">Unfreeze</string>
+    <string name="freeze_title">Freeze %1$s?</string>
+    <string name="freeze_message">The app will disappear from the launcher and stop running. Its data stays on the phone. You can unfreeze it here.\n\nThe next build will apply your config again.</string>
+    <string name="unfreeze_title">Unfreeze %1$s?</string>
+    <string name="unfreeze_message">The app can run again with its existing data. If strict mode blocks this app, the next build will disable it again. Add it to android.strict.keep for a lasting exception.</string>
+    <string name="apps_unavailable">Could not read the frozen apps. Check that the Nixup module is up to date.</string>
+    <string name="backups_none">To back up apps and folders, set android.backup.repository and android.backup.passwordFile in your config, then build.</string>
     <string name="backups_repository">Repository: %1$s</string>
     <string name="backups_waiting">Automatic backups wait: %1$s. They try again at the next check (every 15 minutes).</string>
     <string name="backups_locked">The phone was not unlocked since it started: apps\' data is out of reach until then.</string>
-    <string name="backup_all">Back up all</string>
+    <string name="backup_all">Run backup</string>
     <string name="backup_pick">Back up…</string>
     <string name="refresh">Refresh</string>
-    <string name="backups_apps">The config\'s apps</string>
-    <string name="backups_folders">The config\'s folders</string>
+    <string name="backups_apps">Apps in the backup config</string>
+    <string name="backups_folders">Folders in the backup config</string>
     <string name="backups_other">Other backups</string>
-    <string name="backups_nothing">The config backs up no apps or folders yet (android.backup.apps, android.backup.folders): Back up… backs up any of them by hand.</string>
     <string name="backup">Back up</string>
     <string name="restore">Restore</string>
     <string name="backed_up_never">never backed up</string>
@@ -225,9 +235,10 @@
     <string name="channel_terminal">Terminal</string>
     <string name="terminal_exit">Exit</string>
     <plurals name="terminal_sessions">
-        <item quantity="one">%d session: root\'s shell, with the config\'s Nix packages</item>
-        <item quantity="other">%d sessions: root\'s shell, with the config\'s Nix packages</item>
+        <item quantity="one">%d terminal session</item>
+        <item quantity="other">%d terminal sessions</item>
     </plurals>
+    <string name="terminal_new">New session. Hold to open a root shell.</string>
     <string name="terminal_close">Close session %1$d? What runs in it stops.</string>
     <string name="terminal_close_yes">Close</string>
     <!-- Logs tab -->

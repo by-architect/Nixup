@@ -62,6 +62,8 @@ import kotlin.system.exitProcess
  *   playstore-logout              signs it out again: Google Play's apps then come with no account
  *   playstore <apps...> [--files] what Google Play has of the apps for this phone (version, size, libraries) and what a
  *                                 build would do with each; with --files, where their files are now
+ *   apps --json                   previously hidden apps and apps the user can freeze
+ *   freeze <app> | unfreeze <app> disables or enables a user app without changing the config
  *   backup [--auto] [--parts=<parts>] [apps or folders...]
  *                                 backs up the last build's apps and folders (android.backup), all or the ones named,
  *                                 which may be any installed app or folder (with --auto: the ones that are due, as the
@@ -179,6 +181,10 @@ object Main {
                 "playstore-login" -> PlayStore.login(data, System.`in`)
                 "playstore-logout" -> PlayStore.logout(data)
                 "playstore" -> PlayStore.show(data, files, files = "--files" in args)
+                "apps" -> json { Strict(data).appsJson() }
+                "freeze", "unfreeze" -> Installer.locked(data) {
+                    Strict(data).setFrozen(files.singleOrNull() ?: usage(), args.first() == "freeze")
+                }
                 "backup" -> backups().run(files, auto = "--auto" in args, parts = option(args, "parts")?.split(',')?.filter { it.isNotBlank() })
                 "backups" -> if ("--json" in args) json { Backup.ofLastBuild(data)?.listJson(files.firstOrNull()) } else backups().list(files.firstOrNull())
                 "backup-status" -> if ("--json" in args) json { Backup.ofLastBuild(data)?.statusJson() } else backups().status()
@@ -304,7 +310,7 @@ object Main {
     }
 
     private fun backups(): Backup = Backup.ofLastBuild(data)
-        ?: throw Stop("the last build has no backups: set android.backup.repository (and the apps, folders) in the config, then build", 2)
+        ?: throw Stop("set android.backup.repository and android.backup.passwordFile in the config, then build", 2)
 
     /** What the app reads: one line of JSON ({"configured":false} when the last build has no backups). */
     private fun json(make: () -> JSONObject?): Int {
@@ -336,5 +342,5 @@ object Main {
     private fun option(args: Array<String>, name: String): String? = args.firstOrNull { it.startsWith("--$name=") }?.removePrefix("--$name=")
 
     private fun usage(): Nothing =
-        throw Stop("usage: index [--force] <file> | apply <profile.json> [--dry-run] [--force] [--secrets=<folder>] | paths <profile.json> | builders <profile.json> | secrets <file> <folder> [--store=<root>] | restore | support | dns | etc | services | updates | update [--auto] [apps...] | update-due | update-network | self-update [--install] | playstore-login | playstore-logout | playstore <apps...> [--files] | backup [--auto] [--parts=<parts>] [apps or folders...] | backups [app or folder] [--json] | backup-status [--json] | backup-restore <app or folder> [snapshot] [--parts=<parts>] [--to=<folder>] | backup-parts <app> <snapshot> | restic <arguments...> | units [--json] | dns-update | unit <start|stop|restart> <name> | timer-next <timer> | timer-fire <timer> | path-fire <path unit> | calendar <expression> [--count=<n>] [--after=<epoch seconds>] | audio-out [--format=<rate:bits:channels>] [--latency-file=<file>] | ntfy <settings>")
+        throw Stop("usage: index [--force] <file> | apply <profile.json> [--dry-run] [--force] [--secrets=<folder>] | paths <profile.json> | builders <profile.json> | secrets <file> <folder> [--store=<root>] | restore | support | dns | etc | services | updates | update [--auto] [apps...] | update-due | update-network | self-update [--install] | playstore-login | playstore-logout | playstore <apps...> [--files] | apps --json | freeze <app> | unfreeze <app> | backup [--auto] [--parts=<parts>] [apps or folders...] | backups [app or folder] [--json] | backup-status [--json] | backup-restore <app or folder> [snapshot] [--parts=<parts>] [--to=<folder>] | backup-parts <app> <snapshot> | restic <arguments...> | units [--json] | dns-update | unit <start|stop|restart> <name> | timer-next <timer> | timer-fire <timer> | path-fire <path unit> | calendar <expression> [--count=<n>] [--after=<epoch seconds>] | audio-out [--format=<rate:bits:channels>] [--latency-file=<file>] | ntfy <settings>")
 }

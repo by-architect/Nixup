@@ -46,6 +46,19 @@ is built to cover all of these.
 - [Generations](https://by-architect.github.io/Nixup/docs.html#building) you can roll back to, built on the
   phone or [from a PC](https://by-architect.github.io/Nixup/docs.html#from-a-pc)
 
+## Apps and Terminal
+
+In **Apps**, use **Freeze** to disable an installed app and keep its data. **Unfreeze** enables it again.
+With `android.strict.enable = true`, the next build disables unlisted apps again. To keep an app available,
+add it to `android.packages` or `android.strict.keep`.
+
+Once you have a backup repository, tap **Back up** beside any installed user app, including a frozen one.
+You can choose what to save without adding the app to `android.backup.apps` or changing the automatic schedule.
+
+**Terminal** opens the login shell and home of the user with `androidApp = "dev.nixup.manager"`, just like
+SSH. For example, that user's `shell = pkgs.zsh` loads their Zsh settings. Hold **+** to open a root
+session. Terminal defaults to root when there is no matching login.
+
 ## Screenshots
 
 <table>

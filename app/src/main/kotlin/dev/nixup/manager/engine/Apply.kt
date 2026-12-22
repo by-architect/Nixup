@@ -11,7 +11,7 @@ import java.io.File
  * phone's own settings (android.system), the secrets (android.secrets), the calendar and contacts accounts (android.caldav) and the services (android.units, from the config's systemd.services), in nixos-rebuild's order: first the plan and every check, and when one fails
  * nothing changes (the config's own system.preSwitchChecks among them); then the secrets (see Secrets: [incoming] holds the ones a PC sent), the apps (see Installer), the settings of apps (see AppSettings), the debloat (see Debloat),
  * the system settings (see SystemSettings), the calendar and contacts accounts (see Caldav), the activation scripts (see Activation), the services (see Units), and the apps that left the config removed, their data kept.
- * With android.strict the apps on no list go too (hidden), last, and the ones it hid that come back go first, before the installs (see Strict).
+ * With android.strict the apps on no list are disabled last, after the new launcher and keyboard are in place (see Strict).
  */
 class Apply(private val repos: Map<String, FDroid>, private val data: File, private val incoming: File? = null) {
     private val installer = Installer(data)
@@ -41,10 +41,8 @@ class Apply(private val repos: Map<String, FDroid>, private val data: File, priv
             fromReleases.map { it.id to Releases.NAME }
         // The ones removed by hand since the last build are no longer the module's.
         val owned = installer.readOwned().filter { Device.versionCode(it) != null }
-        // android.strict: the apps on no list go, but for keep's and those the config needs otherwise: a user's app
-        // (users.users.<name>.androidApp).
-        val appsOfUsers = android.optJSONObject("users")?.optJSONArray("apps")?.let { list -> (0 until list.length()).map { list.getJSONObject(it).getString("app") } }.orEmpty()
-        val strict = Strict(data, android.optJSONObject("strict"), appsOfUsers.toSet())
+        // Strict also exempts the apps that provide the configured users' identities.
+        val strict = Strict(data, android.optJSONObject("strict"), Strict.appsOfUsers(android))
 
         val steps = ArrayList<Installer.Step>()
         val upToDate = ArrayList<String>()
@@ -131,8 +129,8 @@ class Apply(private val repos: Map<String, FDroid>, private val data: File, priv
         // stays before the app that needs it: the sort keeps their order).
         steps.sortBy { it.id !in Device.FDROID + Device.OBTAINIUM + Device.PLAYSTORE }
         val ids = wanted.map { it.first }
-        // (One strict keeps stays, if the module installed it too.)
-        val removals = owned.filter { it !in ids && it !in strict.keep.orEmpty() }
+        // Strict disables unlisted apps, including ones that used to be on a list. They can be enabled by hand.
+        val removals = if (strict.keep == null) owned.filter { it !in ids } else emptyList()
         val toInstall = steps.filter { it.installed == null }
         val toUpdate = steps.filter { it.installed != null && !it.reinstall }
         val toReinstall = steps.filter { it.reinstall }
@@ -170,12 +168,12 @@ class Apply(private val repos: Map<String, FDroid>, private val data: File, priv
         val debloat = Debloat(data)
         debloat.plan(debloated, homeApp(apps), problems)
         val keyboardApp = android.optJSONObject("system")?.optString("keyboard").orEmpty().substringBefore('/').takeIf { it.isNotEmpty() && it != "null" }
-        strict.plan(ids.toSet(), removals.toSet(), homeApp(apps), keyboardApp, problems)
-        // An app being removed (left the config, debloated, or on no list with strict) gets no settings.
-        val leaving = removals.toSet() + debloat.removing + strict.removing
+        strict.plan(ids.toSet(), homeApp(apps), keyboardApp, problems)
+        // Disable strict's apps only after their replacements are ready.
+        val leaving = removals.toSet() + debloat.removing + strict.disabling
         // The apps strict brings back are installed by this build too.
         val installing = toInstall.map { it.id }.toSet() + strict.bringingBack + toFetch.filter { Device.installed(it) == null }
-        val settings = AppSettings(data)
+        val settings = AppSettings(data, strict.disabling)
         settings.plan(appSettings, installing, leaving, problems)
         val system = SystemSettings(data)
         system.plan(android.optJSONObject("system"), installing, problems)
@@ -203,7 +201,7 @@ class Apply(private val repos: Map<String, FDroid>, private val data: File, priv
             }
         }
         // The data of the apps it installs, and the apps backed up with their APK that are not here, from backups (with
-        // strict, only those it keeps: the rest would go again).
+        // strict, only those it keeps enabled).
         val backup = Backup.of(data, android)
         backup?.planRestore(toInstall.associate { it.id to it.code }, ids.toSet() + debloated, strict.keep, strict.bringingBack)
         // The config's own checks (system.preSwitchChecks), before anything changes: one that fails stops the build.
@@ -221,7 +219,7 @@ class Apply(private val repos: Map<String, FDroid>, private val data: File, priv
             "adb".takeIf { adb.changes }, "data from backups".takeIf { backup?.changes == true }, "calendar and contacts accounts".takeIf { caldav.changes },
             "DAVx⁵'s setting".takeIf { davx5.changes },
         )
-        writeSummary(dryRun, toInstall.size, toUpdate.size, toReinstall.size, removals.size + strict.removing.size, strict.bringingBack.size, parts)
+        writeSummary(dryRun, toInstall.size, toUpdate.size, toReinstall.size, removals.size, strict.bringingBack.size, parts)
         if (steps.isEmpty() && removals.isEmpty() && !strict.changes && !settings.changes && !debloat.changes && !system.changes && !secrets.changes && !units.changes && !adb.changes && backup?.changes != true && !caldav.changes && !davx5.changes) {
             Out.line("Nothing to change")
             if (dryRun) {
@@ -282,10 +280,9 @@ class Apply(private val repos: Map<String, FDroid>, private val data: File, priv
             }
         }
         settings.forgetRemoved(removed)
-        // The apps on no list (strict), last, when what takes over from them (a home app, a keyboard) is in place: each
-        // gets its settings from before back first, as a debloated app does, since it may come back.
-        for (id in strict.removing) failed += settings.restoreApp(id)
-        val notRemoved = removals.size - removed.size + strict.remove()
+        failed += settings.disableUnlisted()
+        failed += strict.finishMigration()
+        val notRemoved = removals.size - removed.size
         finish(profile, ids, fromReleases)
         adb.restartLater()
         if (failed > 0 || unitsFailed > 0 || notRemoved > 0) {

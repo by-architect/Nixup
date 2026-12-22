@@ -46,14 +46,14 @@ import java.util.Locale
  * address typed in; built with the module's build.sh (as root), or only tried (a dry run), or built with everything at
  * its newest (upgrade); its folder opened; and the generations, to go back to one.
  * Updates: the config's apps that have a newer version, checked and installed with the module's update.sh, found by
- * name with its search box. Backups: see [BackupsPane]. Services: see [ServicesPane]. Logs: see [LogsPane].
+ * name with its search box. Apps: see [AppsPane]. Services: see [ServicesPane]. Logs: see [LogsPane].
  */
 class MainActivity : Activity() {
     private lateinit var runner: Runner
     private lateinit var tabs: List<Pair<Ui.Tab, View>>
     /** The line under the bar at the top that moves while a script runs. */
     private lateinit var busy: ProgressBar
-    private lateinit var backups: BackupsPane
+    private lateinit var appsPane: AppsPane
     private lateinit var services: ServicesPane
     private lateinit var logs: LogsPane
     private lateinit var gitPanel: View
@@ -111,7 +111,7 @@ class MainActivity : Activity() {
         tabs = listOf(
             Triple(R.string.tab_build, R.drawable.ic_tab_build, R.id.build_pane),
             Triple(R.string.tab_updates, R.drawable.ic_tab_updates, R.id.updates_pane),
-            Triple(R.string.tab_backups, R.drawable.ic_tab_backups, R.id.backups_pane),
+            Triple(R.string.tab_apps, R.drawable.ic_tab_apps, R.id.apps_pane),
             Triple(R.string.tab_services, R.drawable.ic_tab_services, R.id.services_pane),
             Triple(R.string.tab_logs, R.drawable.ic_tab_logs, R.id.logs_pane),
         ).mapIndexed { i, (name, icon, pane) ->
@@ -144,7 +144,7 @@ class MainActivity : Activity() {
             findViewById<Button>(R.id.git_pull_build).apply { setOnClickListener { pullAndBuild() } },
             findViewById<Button>(R.id.git_reclone).apply { setOnClickListener { reclone() } },
         )
-        backups = BackupsPane(this, findViewById(R.id.backups_pane), runner)
+        appsPane = AppsPane(this, findViewById(R.id.apps_pane), runner)
         services = ServicesPane(this, findViewById(R.id.services_pane), runner)
         logs = LogsPane(this, findViewById(R.id.logs_pane), runner)
         loadState()
@@ -226,7 +226,7 @@ class MainActivity : Activity() {
         }
         when (index) {
             1 -> loadUpdates()
-            2 -> backups.load()
+            2 -> appsPane.load()
             3 -> services.load()
             4 -> logs.load()
         }
@@ -241,7 +241,7 @@ class MainActivity : Activity() {
         updateAll.isEnabled = !on
         nixupUpdateInstall.isEnabled = !on
         updateButtons.forEach { it.isEnabled = !on }
-        backups.setRunning(on)
+        appsPane.setRunning(on)
         services.setRunning(on)
     }
 
@@ -605,7 +605,7 @@ class MainActivity : Activity() {
         NEW_CONFIG,
     )
 
-    /** A folder to back up, from the system's folder picker (for the Backups tab). */
+    /** A folder to back up, from the system's folder picker (for the Apps tab). */
     fun pickFolder() = startForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), PICK_FOLDER)
 
     private fun startForResult(intent: Intent, request: Int) = try {
@@ -622,7 +622,7 @@ class MainActivity : Activity() {
         when (requestCode) {
             PICK_FILE -> savePicked(uri)
             NEW_CONFIG -> writeNew(uri)
-            PICK_FOLDER -> backups.folderPicked(uri)
+            PICK_FOLDER -> appsPane.folderPicked(uri)
         }
     }
 

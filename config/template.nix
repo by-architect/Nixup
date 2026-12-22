@@ -112,12 +112,11 @@
   # Tailscale, KDE Connect, LocalSend, Organic Maps, Proton VPN and addy.io, signed with another
   # key than the ones installed: listing one here reinstalls it as F-Droid's build, its data kept.
 
-  # Or strict: the phone has the apps of the lists above and no others. Each build removes the apps
-  # installed by hand that no list has, nor keep: hidden from you, they stay on the phone as they
-  # are, so enable = false again (or keep, or a list) brings one back exactly as it was. Nixup's app,
-  # the root solution's (Magisk, KernelSU, APatch) and the apps the config needs (users') stay.
+  # Strict mode disables unlisted user apps on each build, keeping them installed with their data.
+  # Unfreeze in Apps enables one until the next build. Add it to keep for a lasting exception.
+  # Nixup, root managers, device administrators and users' androidApp packages are exempt.
   android.strict = {
-    enable = false;                               # true: remove the apps no list has
+    enable = false;                               # true: disable unlisted user apps
     keep = [ ];                                   # apps to keep all the same, like "com.example.bank"
   };
 
@@ -426,7 +425,7 @@
   # Each app's APK, data, accounts and permissions, and folders, backed up by the phone itself into
   # a restic repository (encrypted, each file stored once). An app is backed up after it was used, a
   # build that installs it brings its data back, and an app not on any list comes back from its
-  # backup. By hand, any app (its APK, its data) or folder: the app's Backups tab, or su -c
+  # backup. By hand, any app (its APK, its data) or folder: the app's Apps tab, or su -c
   # nixup-backup (list, status, now, restore, restic ...). Off while repository is null.
   android.backup = {
     repository = null;                            # "/storage/<card>/Backup", "sftp:me@pc:/backup/phone", ...
@@ -585,8 +584,8 @@
     forgetUnused = null;                          # false: keep every computer (Android forgets one unused for 7 days)
   };
 
-  # SSH, as NixOS's services.openssh: logins get root's shell with the Nix packages below (environment.systemPackages),
-  # the one the app's terminal opens. root is the phone's only user, and logs in with keys only.
+  # SSH logins use each user's shell and home. Terminal uses the login with androidApp = "dev.nixup.manager"
+  # or root if none is configured. Hold + in Terminal to open a root session.
   services.openssh = {
     enable = false;                               # sshd, at boot and with each build
     package = pkgs.openssh;                       # which build
@@ -797,7 +796,7 @@
   networking.proxy.default = null;                # the proxy of shells and Nix's downloads, like "http://127.0.0.1:3128"
   networking.proxy.noProxy = null;                # names that go without it, like "127.0.0.1,localhost,.home.arpa"
 
-  environment.systemPackages = with pkgs; [ ];    # Nix packages for root's shell (the app's terminal, ssh, su -c nixup-shell), like htop rsync
+  environment.systemPackages = with pkgs; [ ];    # Nix packages for Terminal, SSH and su -c nixup-shell, like htop rsync
 
   # Nix itself in the shells, as NixOS's nix.* options: nix shell nixpkgs#htop, nix profile add nixpkgs#htop,
   # nix-shell -p htop, nix-env -iA nixpkgs.htop (installed for the user, on PATH), from this config's nixpkgs.

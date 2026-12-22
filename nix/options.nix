@@ -249,8 +249,8 @@ in
         android.packages.playstore apps from Google Play, as Aurora Store does, by their
         package names as strings (android.playstore has the account). An app can come
         from one source only. An app that came with the phone is removed with
-        android.apps.<app>.debloat = true, and the apps installed by hand that no list has
-        with android.strict. Nix packages (from nixpkgs) are environment.systemPackages, as
+        android.apps.<app>.debloat = true. Use android.strict to disable unlisted user apps.
+        Nix packages (from nixpkgs) are environment.systemPackages, as
         on NixOS.
       '';
     };
@@ -260,16 +260,13 @@ in
         type = types.bool;
         default = false;
         description = ''
-          Only the config's apps on the phone: each build removes every app of the phone's main user
-          that is not one of the system's (installed by hand, from a store, or sideloaded) when no list
-          of android.packages has it, nor keep. It is hidden from the user, as Android's device
-          policies remove an app: gone for the user (no icon, it cannot run), but kept on the phone as
-          it is, with its data, permissions and settings, so it comes back exactly as it was when
-          strict is off again, when keep or a list names it, and when the module is removed. Nixup's
-          app, the root solution's (Magisk, also hidden under another name; KernelSU; APatch) and the
-          apps the config needs (a user's androidApp) always stay, and a build stops rather than remove
-          the launcher or the keyboard in use. The apps that came with the phone are debloat's
-          (android.apps.<app>.debloat).
+          Each build disables the main user's apps outside android.packages and android.strict.keep.
+          They stay installed with their data. Unfreeze in the Apps tab enables an app until the
+          next build. Listing it, adding it to keep or turning off strict mode restores the enabled
+          state that strict changed, subject to android.apps.<app>.enabled.
+          Nixup, root managers, device administrators and users' androidApp packages are exempt.
+          A build checks the active launcher and keyboard before disabling apps. For system apps
+          see android.apps.<app>.debloat.
         '';
       };
 
@@ -278,9 +275,7 @@ in
         default = [ ];
         example = [ "com.example.bank" ];
         description = ''
-          Apps strict leaves on the phone though no list of android.packages has them, by package
-          name: ones no repository here has (a bank's from Google Play, a build of your own),
-          installed by hand.
+          Package names exempt from strict mode, even when absent from android.packages.
         '';
       };
     };

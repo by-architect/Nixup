@@ -5,8 +5,10 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.view.View
+import android.view.ViewGroup
+import android.widget.BaseAdapter
 import android.widget.Button
-import android.widget.LinearLayout
+import android.widget.ListView
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -17,27 +19,41 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * The Backups tab: the last build's backups (android.backup): the config's apps (with their icons) and folders, when
- * each was backed up and whether it is due, and every backup in its repository, each part a card under its heading;
- * its search box keeps the rows with what is typed in them (an app's name or package, a folder, "due", "not
- * installed"). By hand, any app (the parts picked: its APK, its data, ...) or folder backed up now, and an app's APK
- * and data, or a folder, brought back from any of its backups. All through the module's backup.sh, as root.
+ * The Apps tab works without a backup repository. Android lists enabled and disabled apps. Nixup's root engine
+ * also knows which apps earlier builds hid and which ones can safely be disabled. Snapshots arrive separately.
  */
-class BackupsPane(private val activity: MainActivity, root: View, private val runner: Runner) {
-    private val status: TextView = root.findViewById(R.id.backups_status)
-    private val list: LinearLayout = root.findViewById(R.id.backups_list)
-    private val output: TextView = root.findViewById(R.id.backups_output)
-    private val scroll: ScrollView = root.findViewById(R.id.backups_scroll)
-    private val buttons: List<Button>
-    /** The rows' buttons, each with whether it can do anything (an app not installed cannot be backed up); they wait while a script runs. */
-    private val rowButtons = mutableListOf<Pair<Button, Boolean>>()
-    /** The last build's backups (backup.sh status), when it has them. */
+class AppsPane(private val activity: MainActivity, root: View, private val runner: Runner) {
+    private val status: TextView = root.findViewById(R.id.apps_status)
+    private val list: ListView = root.findViewById(R.id.apps_list)
+    private val result: View = root.findViewById(R.id.apps_result)
+    private val output: TextView = root.findViewById(R.id.apps_output)
+    private val scroll: ScrollView = root.findViewById(R.id.apps_scroll)
+    private val all: Button = root.findViewById(R.id.backup_all)
+    private val pick: Button = root.findViewById(R.id.backup_pick)
+    private val refresh: Button = root.findViewById(R.id.apps_refresh)
+    private var installed = emptyMap<String, ApplicationInfo>()
+    private var names = emptyMap<String, String>()
+    private var hidden = emptySet<String>()
+    private var freezable = emptySet<String>()
+    private var appsProblem: String? = null
+    private var backupProblem: String? = null
     private var info: JSONObject? = null
-    /** The backups in the repository; null until they are read. */
     private var snapshots: List<Snapshot>? = null
     private var snapshotsProblem: String? = null
-    /** What the search box has: the rows shown have it. */
     private var query = ""
+    private var generation = 0
+    private var loading = false
+
+    // Only build views and load icons for rows on screen, even when hundreds of packages match the search.
+    private val rows = mutableListOf<() -> View>()
+    private val adapter = object : BaseAdapter() {
+        override fun getCount() = rows.size
+        override fun getItem(position: Int) = rows[position]
+        override fun getItemId(position: Int) = position.toLong()
+        override fun getView(position: Int, convertView: View?, parent: ViewGroup) = getItem(position).invoke()
+        override fun areAllItemsEnabled() = false
+        override fun isEnabled(position: Int) = false
+    }
 
     class Snapshot(
         val id: String, val time: Long, val app: String?, val versionCode: Long?, val versionName: String?,
@@ -45,46 +61,76 @@ class BackupsPane(private val activity: MainActivity, root: View, private val ru
     )
 
     init {
-        buttons = listOf(
-            root.findViewById<Button>(R.id.backup_all).apply { setOnClickListener { backUp(emptyList(), null) } },
-            root.findViewById<Button>(R.id.backup_pick).apply { setOnClickListener { pick() } },
-            root.findViewById<Button>(R.id.backups_refresh).apply { setOnClickListener { load() } },
-        )
-        Ui.onSearch(root.findViewById(R.id.backups_search)) {
+        list.adapter = adapter
+        all.setOnClickListener { backUp(emptyList(), null) }
+        pick.setOnClickListener { pick() }
+        refresh.setOnClickListener { load() }
+        root.findViewById<Button>(R.id.apps_close_result).setOnClickListener { result.visibility = View.GONE }
+        Ui.onSearch(root.findViewById(R.id.apps_search)) {
             query = it
-            if (info != null) show()
+            showRows()
+            list.setSelection(0)
         }
+        setRunning(false)
     }
 
-    /** What the tab shows, read again: the last build's backups, then the repository's. */
     fun load() {
+        val request = ++generation
+        loading = true
         status.setText(R.string.reading)
-        runner.read(Root.MODULE + "sh \$d/backup.sh app status --json 2>&1") { exit, said ->
-            val json = Runner.json(said)
-            info = json?.takeIf { it.optBoolean("configured") }
-            snapshots = null
-            snapshotsProblem = null
-            when {
-                exit == null -> empty(activity.getString(R.string.no_root))
-                json == null -> empty(Runner.lastLine(said))
-                info == null -> empty(activity.getString(R.string.backups_none))
-                else -> {
-                    show()
-                    readSnapshots()
+        setRunning(runner.running)
+        runner.background {
+            val pm = activity.packageManager
+            val packages = pm.getInstalledApplications(PackageManager.MATCH_DISABLED_COMPONENTS).associateBy { it.packageName }
+            val labels = packages.values.filter {
+                it.packageName != activity.packageName && (it.flags and ApplicationInfo.FLAG_SYSTEM == 0 ||
+                    it.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP != 0)
+            }.associate { it.packageName to it.loadLabel(pm).toString() }
+            val said = StringBuilder()
+            val exit = Root.run(Root.ENGINE + "apps --json 2>&1") { said.appendLine(it) }
+            val state = Runner.json(said.toString())
+            val older = objects(state?.optJSONArray("hidden")).associate { it.getString("id") to it.getString("name") }
+            activity.runOnUiThread {
+                if (activity.isDestroyed || request != generation) return@runOnUiThread
+                installed = packages
+                names = labels + older
+                hidden = older.keys
+                freezable = state?.optJSONArray("freezable")?.let { strings(it).toSet() }.orEmpty()
+                appsProblem = when {
+                    exit == null -> activity.getString(R.string.no_root)
+                    state == null -> activity.getString(R.string.apps_unavailable)
+                    else -> null
                 }
+                loading = false
+                info = null
+                snapshots = null
+                snapshotsProblem = null
+                backupProblem = if (exit == null) null else activity.getString(R.string.reading_backups)
+                show()
+                if (exit != null) readStatus(request)
             }
         }
     }
 
-    private fun empty(why: String) {
-        status.text = why
-        list.removeAllViews()
-        rowButtons.clear()
-        setRunning(runner.running)
+    private fun readStatus(request: Int) {
+        runner.read(Root.MODULE + "sh \$d/backup.sh app status --json 2>&1") { exit, said ->
+            if (request != generation) return@read
+            val json = Runner.json(said)
+            info = json?.takeIf { it.optBoolean("configured") }
+            backupProblem = when {
+                exit == null -> activity.getString(R.string.no_root)
+                json == null -> Runner.lastLine(said)
+                info == null -> activity.getString(R.string.backups_none)
+                else -> null
+            }
+            show()
+            if (info != null) readSnapshots(request)
+        }
     }
 
-    private fun readSnapshots() {
+    private fun readSnapshots(request: Int) {
         runner.read(Root.MODULE + "sh \$d/backup.sh app list --json 2>&1") { _, said ->
+            if (request != generation) return@read
             val array = Runner.json(said)?.optJSONArray("snapshots")
             if (array == null) {
                 snapshotsProblem = Runner.lastLine(said).ifEmpty { "?" }
@@ -101,60 +147,68 @@ class BackupsPane(private val activity: MainActivity, root: View, private val ru
         }
     }
 
-    /** A row of the list: an app (its package name) or a folder (its path), and what it says under its title. */
-    private class Item(val app: String?, val folder: String?, val line: String?, val mine: List<Snapshot>)
-
-    /**
-     * The config's apps and folders with their backups, then the backups of others (made by hand, or before they left
-     * the config); with a search, the rows that have it, under the headings that still have rows.
-     */
     private fun show() {
-        val info = info ?: return
+        val config = info
         status.text = listOfNotNull(
-            activity.getString(R.string.backups_repository, info.optString("repository")),
-            activity.getString(R.string.backups_locked).takeIf { !info.optBoolean("unlocked", true) },
-            info.optString("waiting").takeIf { it.isNotEmpty() }?.let { activity.getString(R.string.backups_waiting, it) },
+            appsProblem, backupProblem,
+            config?.let { activity.getString(R.string.backups_repository, it.optString("repository")) },
+            activity.getString(R.string.backups_locked).takeIf { config?.optBoolean("unlocked", true) == false },
+            config?.optString("waiting")?.takeIf { it.isNotEmpty() }?.let { activity.getString(R.string.backups_waiting, it) },
             when {
                 snapshotsProblem != null -> activity.getString(R.string.backups_unreadable, snapshotsProblem)
-                snapshots == null -> activity.getString(R.string.reading_backups)
+                config != null && snapshots == null -> activity.getString(R.string.reading_backups)
                 else -> null
             },
         ).joinToString("\n")
-        list.removeAllViews()
-        rowButtons.clear()
-        val all = snapshots.orEmpty()
-        val apps = objects(info.optJSONArray("apps"))
-        val folders = objects(info.optJSONArray("folders"))
-        if (apps.isEmpty() && folders.isEmpty()) list.addView(Ui.note(activity, activity.getString(R.string.backups_nothing)))
-        val otherApps = all.mapNotNull { it.app }.distinct().filter { id -> apps.none { it.getString("id") == id } }
-        val otherFolders = all.mapNotNull { it.folder }.distinct().filter { path -> folders.none { it.getString("path") == path } }
-        val sections = listOf(
-            R.string.backups_apps to apps.map { app -> app.getString("id").let { id -> Item(id, null, appStatus(app), all.filter { it.app == id }) } },
-            R.string.backups_folders to folders.map { folder ->
-                folder.getString("path").let { path -> Item(null, path, lastLine(folder.optLong("last"), null), all.filter { it.folder == path }) }
-            },
-            R.string.backups_other to otherApps.sortedBy { label(it).lowercase() }.map { id -> Item(id, null, null, all.filter { it.app == id }) } +
-                otherFolders.sorted().map { path -> Item(null, path, null, all.filter { it.folder == path }) },
-        )
-        var shown = 0
-        for ((heading, items) in sections) {
-            val found = items.filter { matches(it) }
-            if (found.isEmpty()) continue
-            list.addView(Ui.heading(activity, activity.getString(heading)))
-            list.addView(Ui.card(activity).apply {
-                for (item in found) addView(if (item.app != null) appRow(item.app, item.line, item.mine) else folderRow(item.folder!!, item.line, item.mine))
-            })
-            shown += found.size
-        }
-        if (shown == 0 && query.isNotEmpty() && (apps.isNotEmpty() || folders.isNotEmpty() || all.isNotEmpty())) list.addView(Ui.noMatch(activity, query))
-        setRunning(runner.running)
+        showRows()
     }
 
-    /** Whether [item] has what the search box has: in its title or in what it says under it. */
-    private fun matches(item: Item): Boolean = query.isEmpty() || if (item.app != null) {
-        Ui.matches(query, *appTexts(item.app, item.line, item.mine).toList().toTypedArray())
-    } else {
-        Ui.matches(query, item.folder, item.line, countLine(item.mine))
+    private fun frozen(id: String) = id in hidden || installed[id]?.enabled == false
+
+    /** Merge by package or folder so a manual backup never adds a second row for an installed app. */
+    private fun showRows() {
+        rows.clear()
+        val configured = objects(info?.optJSONArray("apps")).associateBy { it.getString("id") }
+        val folders = objects(info?.optJSONArray("folders")).associateBy { it.getString("path") }
+        val appBackups = snapshots.orEmpty().filter { it.app != null }.groupBy { it.app!! }
+        val folderBackups = snapshots.orEmpty().filter { it.folder != null }.groupBy { it.folder!! }
+        val ids = (names.keys + configured.keys + appBackups.keys).sortedBy { label(it).lowercase() }
+        fun section(title: Int, apps: List<String>, paths: Collection<String> = emptyList()) {
+            val start = rows.size
+            for (id in apps) {
+                val mine = appBackups[id].orEmpty()
+                val name = label(id)
+                val subtitle = listOfNotNull(
+                    id.takeIf { it != name },
+                    when {
+                        id in hidden && mine.isNotEmpty() -> activity.getString(R.string.app_frozen_restore)
+                        frozen(id) -> activity.getString(R.string.app_frozen)
+                        id !in installed -> activity.getString(R.string.not_installed)
+                        else -> null
+                    },
+                    configured[id]?.let { appStatus(it) },
+                    countLine(mine),
+                ).joinToString("\n")
+                if (Ui.matches(query, name, subtitle)) rows += { appRow(id, name, subtitle, id in configured, mine.isNotEmpty()) }
+            }
+            for (path in paths) {
+                val mine = folderBackups[path].orEmpty()
+                val line = folders[path]?.let { lastLine(it.optLong("last"), null) }
+                val subtitle = listOfNotNull(line, countLine(mine)).joinToString("\n")
+                if (Ui.matches(query, path, subtitle)) rows += { folderRow(path, subtitle, mine.isNotEmpty()) }
+            }
+            if (rows.size > start) rows.add(start) { Ui.heading(activity, activity.getString(title)) }
+        }
+        val (disabled, rest) = ids.partition { frozen(it) }
+        val (scheduled, others) = rest.partition { it in configured }
+        val (available, missing) = others.partition { it in installed }
+        section(R.string.apps_frozen, disabled)
+        section(R.string.backups_apps, scheduled)
+        section(R.string.backups_folders, emptyList(), folders.keys)
+        section(R.string.apps_installed, available)
+        section(R.string.backups_other, missing, (folderBackups.keys - folders.keys).sorted())
+        if (rows.isEmpty() && query.isNotEmpty()) rows += { Ui.noMatch(activity, query) }
+        setRunning(runner.running)
     }
 
     private fun appStatus(app: JSONObject): String {
@@ -178,35 +232,58 @@ class BackupsPane(private val activity: MainActivity, root: View, private val ru
         )
     }
 
-    /** An app's row's title (its name) and what it says under it: its package, whether it is installed, its backups. */
-    private fun appTexts(id: String, line: String?, mine: List<Snapshot>): Pair<String, String> {
-        val title = label(id)
-        return title to listOfNotNull(
-            id.takeIf { it != title },
-            activity.getString(R.string.not_installed).takeIf { installed(id) == null },
-            line,
-            countLine(mine),
-        ).joinToString("\n")
+    private fun button(text: Int, click: () -> Unit) = Ui.button(activity, activity.getString(text), click = click).apply {
+        isEnabled = !runner.running && !loading
     }
 
-    private fun appRow(id: String, line: String?, mine: List<Snapshot>): View {
-        val (title, subtitle) = appTexts(id, line, mine)
-        val backUp = Ui.button(activity, activity.getString(R.string.backup)) { backUp(listOf(id), null) }
-        val restore = Ui.button(activity, activity.getString(R.string.restore)) { restoreApp(id) }
-        rowButtons += listOf(backUp to (installed(id) != null), restore to mine.isNotEmpty())
-        return Ui.row(activity, title, subtitle, listOf(backUp, restore), below = true, icon = Ui.appIcon(activity, id) ?: activity.packageManager.defaultActivityIcon)
+    private fun appRow(id: String, name: String, subtitle: String, configured: Boolean, hasBackups: Boolean): View {
+        val buttons = mutableListOf<Button>()
+        val userApp = installed[id]?.let { it.flags and ApplicationInfo.FLAG_SYSTEM == 0 } == true
+        if (appsProblem == null && (id in hidden || (userApp && frozen(id)) || id in freezable)) {
+            val freeze = !frozen(id)
+            buttons += button(if (freeze) R.string.freeze else R.string.unfreeze) { changeState(id, freeze) }
+        }
+        if (info != null && (id in installed || id in hidden)) {
+            buttons += button(R.string.backup) {
+                if (configured) backUp(listOf(id), null) else pickParts(listOf(id))
+            }
+        }
+        if (hasBackups && id !in hidden) buttons += button(R.string.restore) { restoreApp(id) }
+        val icon = installed[id]?.loadIcon(activity.packageManager) ?: activity.packageManager.defaultActivityIcon
+        return Ui.row(activity, name, subtitle, buttons, below = true, icon = icon).apply { setBackgroundResource(R.drawable.bg_card) }
     }
 
-    private fun folderRow(path: String, line: String?, mine: List<Snapshot>): View {
-        val backUp = Ui.button(activity, activity.getString(R.string.backup)) { backUp(listOf(path), null) }
-        val restore = Ui.button(activity, activity.getString(R.string.restore)) { restoreFolder(path) }
-        rowButtons += listOf(backUp to true, restore to mine.isNotEmpty())
-        return Ui.row(activity, path, listOfNotNull(line, countLine(mine)).joinToString("\n"), listOf(backUp, restore), below = true, icon = activity.getDrawable(R.drawable.ic_folder_badge))
+    private fun folderRow(path: String, subtitle: String, hasBackups: Boolean): View {
+        val buttons = mutableListOf(button(R.string.backup) { backUp(listOf(path), null) })
+        if (hasBackups) buttons += button(R.string.restore) { restoreFolder(path) }
+        return Ui.row(activity, path, subtitle, buttons, below = true, icon = activity.getDrawable(R.drawable.ic_folder_badge))
+            .apply { setBackgroundResource(R.drawable.bg_card) }
     }
 
     fun setRunning(on: Boolean) {
-        buttons.forEach { it.isEnabled = !on }
-        rowButtons.forEach { (button, can) -> button.isEnabled = can && !on }
+        val ready = !on && !loading
+        refresh.isEnabled = ready
+        pick.isEnabled = ready && info != null
+        all.isEnabled = pick.isEnabled && ((info?.optJSONArray("apps")?.length() ?: 0) > 0 || (info?.optJSONArray("folders")?.length() ?: 0) > 0)
+        adapter.notifyDataSetChanged()
+    }
+
+    private fun run(command: String, starting: Int) {
+        result.visibility = View.VISIBLE
+        runner.run(command, activity.getString(starting), output, scroll) { load() }
+    }
+
+    private fun changeState(id: String, freeze: Boolean) {
+        val action = if (freeze) R.string.freeze else R.string.unfreeze
+        AlertDialog.Builder(activity)
+            .setTitle(activity.getString(if (freeze) R.string.freeze_title else R.string.unfreeze_title, label(id)))
+            .setMessage(if (freeze) R.string.freeze_message else R.string.unfreeze_message)
+            .setPositiveButton(action) { _, _ ->
+                val verb = if (freeze) "freeze" else "unfreeze"
+                run(Root.ENGINE + "$verb ${ConfigSource.quote(id)} 2>&1", action)
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
     }
 
     // --- Backing up by hand.
@@ -214,10 +291,10 @@ class BackupsPane(private val activity: MainActivity, root: View, private val ru
     /** Backs up [names] (none: all of the config's), each app with [parts] (null: its settings, or android.backup.defaults). */
     private fun backUp(names: List<String>, parts: List<String>?) {
         val args = listOfNotNull(parts?.let { "--parts=" + it.joinToString(",") }) + names
-        runner.run(
+        run(
             Root.MODULE + "sh \$d/backup.sh app now${args.joinToString("") { " " + ConfigSource.quote(it) }} 2>&1",
-            activity.getString(R.string.backing_up), output, scroll,
-        ) { load() }
+            R.string.backing_up,
+        )
     }
 
     /** Back up…: apps, picked from the installed ones, with the parts picked; or a folder, from the system's folder picker. */
@@ -232,27 +309,10 @@ class BackupsPane(private val activity: MainActivity, root: View, private val ru
     }
 
     private fun pickApps() {
-        runner.background {
-            val pm = activity.packageManager
-            // The apps installed on the phone, and those that came with it but were updated: the ones with an APK of their own.
-            val apps = pm.getInstalledApplications(0)
-                .filter { it.flags and ApplicationInfo.FLAG_SYSTEM == 0 || it.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP != 0 }
-                .filter { it.packageName != activity.packageName }
-                .map { it.packageName to it.loadLabel(pm).toString() }
-                .sortedBy { it.second.lowercase() }
-            activity.runOnUiThread { if (!activity.isDestroyed) showApps(apps) }
-        }
-    }
-
-    /** The apps to back up, picked from [apps] (package name, name), found by name or package with the search box. */
-    private fun showApps(apps: List<Pair<String, String>>) {
-        if (apps.isEmpty()) {
-            toast(activity.getString(R.string.no_apps))
-            return
-        }
+        if (names.isEmpty()) return toast(activity.getString(R.string.no_apps))
         Ui.pickMany(
             activity, activity.getString(R.string.pick_apps), activity.getString(R.string.search_apps),
-            apps.map { (id, name) -> id to "$name\n$id" }, activity.getString(R.string.ok),
+            names.entries.sortedBy { it.value.lowercase() }.map { (id, name) -> id to "$name\n$id" }, activity.getString(R.string.ok),
         ) { ids -> if (ids.isNotEmpty()) pickParts(ids) }
     }
 
@@ -387,7 +447,7 @@ class BackupsPane(private val activity: MainActivity, root: View, private val ru
             .setMessage(message)
             .setPositiveButton(R.string.restore) { _, _ ->
                 val args = listOf(id, snapshot.id, "--parts=" + parts.joinToString(",")).joinToString(" ") { ConfigSource.quote(it) }
-                runner.run(Root.MODULE + "sh \$d/backup.sh app restore $args 2>&1", activity.getString(R.string.restoring), output, scroll) { load() }
+                run(Root.MODULE + "sh \$d/backup.sh app restore $args 2>&1", R.string.restoring)
             }
             .setNegativeButton(R.string.cancel, null)
             .show()
@@ -407,7 +467,7 @@ class BackupsPane(private val activity: MainActivity, root: View, private val ru
                     .setTitle(activity.getString(R.string.restore_confirm_title, folder, Ui.date(snapshot.time)))
                     .setItems(arrayOf(activity.getString(R.string.restore_folder_into, folder), activity.getString(R.string.restore_folder_new, fresh))) { _, where ->
                         val args = listOfNotNull(folder, snapshot.id, if (where == 1) "--to=$fresh" else null).joinToString(" ") { ConfigSource.quote(it) }
-                        runner.run(Root.MODULE + "sh \$d/backup.sh app restore $args 2>&1", activity.getString(R.string.restoring), output, scroll) { load() }
+                        run(Root.MODULE + "sh \$d/backup.sh app restore $args 2>&1", R.string.restoring)
                     }
                     .setNegativeButton(R.string.cancel, null)
                     .show()
@@ -425,12 +485,7 @@ class BackupsPane(private val activity: MainActivity, root: View, private val ru
         null
     }
 
-    /** The app's name, as the launcher shows it; its package name when it is not installed. */
-    private fun label(id: String): String = try {
-        activity.packageManager.getApplicationInfo(id, 0).loadLabel(activity.packageManager).toString()
-    } catch (e: PackageManager.NameNotFoundException) {
-        id
-    }
+    private fun label(id: String) = names[id] ?: id
 
     private fun version(snapshot: Snapshot): String = activity.getString(
         R.string.snapshot_version,
